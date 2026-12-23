@@ -2,6 +2,8 @@
 
 # Rex
 
+[![Tests](https://github.com/LewisBroadhurst/rex/actions/workflows/test.yml/badge.svg)](https://github.com/LewisBroadhurst/rex/actions/workflows/test.yml)
+
 **React, next.** A smaller React and router for the browser half of a Next.js site. Your code doesn't change, and the
 server keeps the real React.
 
@@ -73,24 +75,29 @@ the real React.
 - `<ViewTransition>`: the content changes without the animation.
 - Effects inside a hidden `<Activity>` keep running. React stops them.
 - A server action that redirects loads the new page in full.
+- In Safari's engine, a page with `<Suspense>` but no `loading.js` can sometimes take about a second longer to appear.
 - On one dashboard page, a chart is drawn about 16 pixels shorter than with React.
 - Chart styles made from `useId()` can break if the id's underscores are stripped out.
 - Untested: Firefox, real phones and the Pages Router.
 
 ## How it's checked
 
-`test/features.mjs` runs 46 checks of Next's features with React and with Rex, in Chromium and WebKit. All but the view
-transition animation match.
+[Playwright](https://playwright.dev) runs 52 checks of Next's features on the same site with React and with Rex, in
+Chromium and WebKit, and expects the same result. All but the view transition animation match. It also checks that
+`--restore` puts Next back, that `next dev` works, and that a page stays under a size limit. This runs on every change.
 
 `test/compare.mjs` opens a site's pages in both versions, presses the controls, follows links, goes back, and lists every
 difference. Trying it on other people's sites found two bugs that StratDeck never hit: a crash with Recharts, which freezes
 the elements it stores, and charts losing their colours. Both are fixed. StratDeck's 34 end-to-end tests pass too, apart
 from one that sometimes fails with React as well.
 
+Those three open-source sites are also built and compared in CI, each week and whenever Rex's code changes.
+
 ```bash
 npm install
 npx playwright install chromium webkit
-node test/features.mjs chromium              # or webkit
+npm test                                     # everything on the test site
+node test/outside.mjs blog                   # or portfolio, dashboard
 node test/compare.mjs <folder> <name> 4600   # compares <folder>/<name>-react with <folder>/<name>-rex
 ```
 

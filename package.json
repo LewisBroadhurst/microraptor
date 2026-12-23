@@ -13,13 +13,14 @@
     "LICENSE-preact"
   ],
   "scripts": {
+    "test": "node test/sites.mjs && playwright test",
     "compare": "node test/compare.mjs"
   },
   "dependencies": {
     "esbuild": "^0.28.0"
   },
   "devDependencies": {
-    "playwright": "^1.62.0"
+    "@playwright/test": "1.62.0"
   },
   "engines": {
     "node": ">=20.11"

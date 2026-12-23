@@ -35,6 +35,8 @@ const { LayoutRouterContext, TemplateContext } = Contexts;
 export const IDLE_LINK_STATUS = { pending: false };
 export const PENDING_LINK_STATUS = { pending: true };
 const NO_SCROLL = 1;
+const HAS_LOADING = 4; // Next's PrefetchHint for a segment with a loading.js
+const PATIENCE = 100; // ms a page may take before its loading.js is asked for by itself
 const never = new Promise(() => {});
 
 // ---- Pages -----------------------------------------------------------------
@@ -59,7 +61,7 @@ function read(wire, search) {
   const segment = typeof wire.s === 'string' ? wire.s : [wire.s.n, wire.s.k ?? '', wire.s.t, wire.s.s];
   const slots = {};
   for (const [name, child] of wire.c ?? []) slots[name] = read(child, search);
-  return node(segment, wire.d, slots, search);
+  return Object.assign(node(segment, wire.d, slots, search), { hints: wire.h });
 }
 
 function node(segment, data, slots, search) {
@@ -71,7 +73,7 @@ function node(segment, data, slots, search) {
 
 /** The new page, with the layouts it shares with the old one left as they are. */
 function merge(old, next, search) {
-  if (!old || keyOf(old.segment) !== keyOf(next.segment) || isPage(next.segment)) {
+  if (!old?.data || keyOf(old.segment) !== keyOf(next.segment) || isPage(next.segment)) {
     next.isNew = true;
     return next;
   }
@@ -97,6 +99,23 @@ function showLoading(node, isNew) {
     node.slots = Object.assign(Object.create({}), node.slots);
   } else for (const name in node.slots) showLoading(node.slots[name], isNew);
 }
+
+/**
+ * Whether Next's answer to a prefetch has a `loading.js` to show. It leaves out the
+ * data of what is under one, which then waits.
+ */
+function isShell(node, isNew) {
+  if (!node.data) return false;
+  isNew ||= node.isNew;
+  const slots = Object.values(node.slots);
+  if (node.data.r?.props?.loading && (isNew || node.isChanged)) {
+    // A layout that stays may have a closer loading.js under it, which this answer leaves out.
+    if (!isNew && slots.some(hasLoading)) return false;
+    return true;
+  }
+  return slots.length > 0 && slots.every((slot) => (slot.isNew || slot.isChanged || isNew ? isShell(slot, isNew) : slot.data));
+}
+const hasLoading = ({ hints, slots }) => (hints & HAS_LOADING) !== 0 || Object.values(slots).some(hasLoading);
 
 const remember = (map, key, value, most) => {
   map.delete(key);
@@ -131,12 +150,13 @@ export async function callServer(id, args) {
 }
 
 /** A page's data, or null when only the browser itself can open the address. */
-async function request(url, priority, from) {
+async function request(url, priority, from, isPrefetch) {
   const to = new URL(url);
   to.hash = '';
   const headers = { rsc: '1' };
-  if (from) {
-    headers['next-url'] = from;
+  if (isPrefetch) headers['next-router-prefetch'] = '1';
+  if (from) headers['next-url'] = from;
+  if (from || isPrefetch) {
     await setCacheBustingSearchParam(to, headers);
   } else to.search += `${to.search ? '&' : '?'}_rsc`;
   const response = await fetch(to, { headers, credentials: 'same-origin', priority });
@@ -161,7 +181,7 @@ function load(url, priority, from) {
 function loadAs(at, url, priority, from) {
   const hit = fetched.get(at);
   if (hit && hit.until > Date.now()) return hit.answer;
-  const entry = { answer: request(url, priority, from).catch(() => null), until: Date.now() + 30_000 };
+  const entry = { answer: request(url, priority, from).catch(() => null), asked: Date.now(), until: Date.now() + 30_000 };
   remember(fetched, at, entry, 50);
   entry.answer.then((answer) => {
     if (answer) answer.at = at;
@@ -185,9 +205,21 @@ const under = () => page.under ?? removeBasePath(location.pathname);
 const hrefOf = (url) => url.pathname + url.search + url.hash;
 
 /** Loads an address and shows it once it and its code are here. */
-function open(url, { write, scroll = false, link = null, fresh = false, from }) {
+function open(url, { write, scroll = false, link = null, fresh = false, from, id = page.id }) {
   const mine = ++turn;
+  const before = page;
+  let full;
   waiting = true;
+  const turnTo = (tree, { root, href }, more) => {
+    page = {
+      tree,
+      head: root.t.h,
+      id: write === 'push' ? `${started}-${++ids}` : id,
+      href: href ? href + url.hash : hrefOf(url),
+      write, scroll, under: null, ...more,
+    };
+    return page;
+  };
   const loading = load(url, undefined, from);
   const next = loading.then((answer) => {
     if (mine !== turn) return never;
@@ -196,7 +228,7 @@ function open(url, { write, scroll = false, link = null, fresh = false, from }) 
       if (write === 'push') location.assign(url); else location.replace(url);
       return never;
     }
-    const { root, href, fixed } = answer;
+    const { root, fixed } = answer;
     if (!fixed) fetched.delete(answer.at);
     let tree = read(root.t.t, root.q);
     const over = from && isOver(tree);
@@ -204,20 +236,39 @@ function open(url, { write, scroll = false, link = null, fresh = false, from }) 
       tree = merge(page.tree, tree, root.q);
       if (!fixed && !fresh) showLoading(tree);
     }
-    page = {
-      tree,
-      head: root.t.h,
-      id: write === 'push' ? `${started}-${++ids}` : page.id,
-      href: href ? href + url.hash : hrefOf(url),
-      write, scroll: scroll && !over, under: over ? from : null,
-    };
-    return page;
+    return (full = turnTo(tree, answer, over ? { scroll: false, under: from } : null));
   });
   startTransition(() => {
     markLink(link);
     show(next);
   });
+  if (!fresh) showLoadingScreen();
   return loading;
+
+  // A slow page streams its loading.js first, but Safari can hold back the end of what
+  // has come so far. So a page that is late has its loading.js fetched as well.
+  async function showLoadingScreen() {
+    const { answer: coming, asked } = fetched.get(url.pathname + url.search);
+    await new Promise((done) => setTimeout(done, asked + PATIENCE - Date.now()));
+    const isLate = () => mine === turn && !full?.isShown;
+    if (!isLate() || (full && (await coming)?.fixed)) return;
+    const answer = await request(url, undefined, null, true).catch(() => null);
+    if (!isLate() || !answer || answer.fixed || answer.root.i) return;
+    const tree = merge(before.tree, read(answer.root.t.t, answer.root.q), answer.root.q);
+    if (!isShell(tree)) return;
+    if (full) id = full.id;
+    const isShown = new Promise((onShow) => turnTo(tree, answer, { isShell: true, onShow, ...(full && { id }) }));
+    const shell = page;
+    // The page itself now takes this one's place.
+    write = 'replace';
+    id = shell.id;
+    scroll &&= url.hash !== '';
+    startTransition(() => show(shell));
+    await Promise.all([isShown, next]);
+    if (mine !== turn) return;
+    page = Object.assign(full, { id, write, scroll });
+    startTransition(() => show(full));
+  }
 }
 
 export function navigate(href, type = 'push', scrolling = 0, link = null, transitionTypes, intent) {
@@ -272,7 +323,7 @@ function travel(state) {
   if (!state.__NA) return location.reload();
   announce(location.href, 'traverse');
   const kept = visited.get(state.__rex);
-  if (!kept) return open(new URL(location.href), { write: 'replace' });
+  if (!kept || kept.isShell) return open(new URL(location.href), { write: 'replace', id: state.__rex ?? `${started}-${++ids}` });
   turn++;
   waiting = false;
   page = { ...kept, href: hrefOf(location), write: null, scroll: false };
@@ -311,6 +362,8 @@ function watchHistory() {
 function Address({ page }) {
   useInsertionEffect(() => {
     remember(visited, page.id, page, 30);
+    page.isShown = true;
+    page.onShow?.();
     if (!page.write) return;
     const state = { ...(page.write === 'first' ? history.state : null), __NA: true, __rex: page.id };
     const push = page.write === 'push' && hrefOf(location) !== page.href;
@@ -386,6 +439,7 @@ function Segment({ node, params, page, path }) {
     parentRenderTree: node, parentTree: node.tree, parentSegmentPath: path, parentParams: params, parentLoadingData: null,
     url: page.href, isActive: true, page,
   }), [node, page]);
+  if (!node.data) use(never); // Under a loading.js that came by itself.
   let content = node.data.r;
   if (typeof content?.then === 'function') content = use(content);
   if (content === null) use(never);
@@ -406,7 +460,8 @@ export function LayoutRouter({ parallelRouterKey: name, error, errorStyles, erro
     notFound, forbidden, unauthorized,
     children: jsx(RedirectBoundary, { children: jsx(Segment, { node, params, page, path }) }),
   });
-  if (loading) content = jsx(Suspense, { fallback: jsxs(Fragment, { children: [loading[1], loading[2], loading[0]] }), children: content });
+  // The key: what waits under a loading.js that came by itself never continues. The page replaces it.
+  if (loading) content = jsx(Suspense, { fallback: jsxs(Fragment, { children: [loading[1], loading[2], loading[0]] }), children: content }, node.data ? 'page' : 'wait');
   return jsxs(TemplateContext.Provider, {
     value: jsx(Scroll, { node, page, children: jsx(ErrorBoundary, { errorComponent: error, errorStyles, errorScripts, children: content }) }),
     children: [templateStyles, templateScripts, template],
