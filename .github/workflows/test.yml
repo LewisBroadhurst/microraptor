@@ -31,4 +31,7 @@ jobs:
       - run: npx playwright test --project=${{ matrix.project }}
       - uses: actions/upload-artifact@v7
         if: failure()
-        with: { name: report-${{ matrix.project }}, path: playwright-report, retention-days: 7 }
+        with:
+          name: report-${{ matrix.project }}
+          path: playwright-report
+          retention-days: 7
