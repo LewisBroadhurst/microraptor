@@ -5,6 +5,7 @@
 //   raptor --restore     put React and Next's router back
 //   raptor --next-router install the library, keep Next's router
 //   raptor --debug       readable names
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -82,6 +83,16 @@ function fingerprint() {
 const [major, minor] = pkg.version.split('.').map(Number);
 if (!restore && (major < 16 || (major === 16 && minor < 5))) {
   fail(`Raptor needs Next 16.5 or newer, and this site has ${pkg.version}.`);
+}
+/** Whether the site turns Cache Components on, as Next itself reads the config. In a process of its own: a config can start things. */
+function usesCacheComponents() {
+  const read = `
+    const { default: load } = require(${JSON.stringify(path.join(next, 'dist/server/config.js'))});
+    load('phase-production-build', process.cwd()).then((config) => process.exit(config.cacheComponents ? 42 : 0), () => process.exit(0));`;
+  return spawnSync(process.execPath, ['-e', read], { stdio: 'ignore', timeout: 20_000, env: { ...process.env, NODE_ENV: 'production' } }).status === 42;
+}
+if (!restore && usesCacheComponents()) {
+  fail("Raptor doesn't support Cache Components yet, and this site turns them on (cacheComponents in the Next config). Nothing was changed.");
 }
 if (!restore && !TESTED.includes(pkg.version)) {
   console.log(fingerprint() === KNOWN

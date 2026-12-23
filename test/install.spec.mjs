@@ -32,6 +32,26 @@ test('--restore puts Next back, also after two installs', () => {
   }
 });
 
+test('stays off a site with Cache Components', () => {
+  const site = mkdtempSync(path.join(os.tmpdir(), 'raptor-cache-'));
+  const next = path.join(site, 'node_modules/next');
+  const install = () => spawnSync('node', [RAPTOR], { cwd: site, encoding: 'utf8' });
+  try {
+    cpSync(path.join(siteOf('react'), 'node_modules'), path.join(site, 'node_modules'), { recursive: true });
+    writeFileSync(path.join(site, 'package.json'), '{}');
+    writeFileSync(path.join(site, 'next.config.ts'), 'const on: boolean = true;\nexport default { cacheComponents: on, partialPrefetching: false };');
+    const before = filesIn(next).length;
+    const { status, stderr } = install();
+    expect(status).toBe(1);
+    expect(stderr).toContain("doesn't support Cache Components");
+    expect(filesIn(next).length).toBe(before);
+    writeFileSync(path.join(site, 'next.config.ts'), 'export default {};');
+    expect(install().status).toBe(0);
+  } finally {
+    rmSync(site, { recursive: true, force: true });
+  }
+});
+
 test('takes a newer Next put over the old one', () => {
   const site = mkdtempSync(path.join(os.tmpdir(), 'raptor-over-'));
   const next = path.join(site, 'node_modules/next');

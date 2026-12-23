@@ -75,7 +75,7 @@ runs the real React.
 
 ## What doesn't work
 
-- Cache Components.
+- Cache Components. Raptor won't install on a site that turns them on.
 - `<ViewTransition>`: the content changes without the animation.
 - Effects inside a hidden `<Activity>` keep running. React stops them.
 - A server action that redirects loads the new page in full.
@@ -95,6 +95,9 @@ for each Next 16.5 release, and each week on the newest Next and the preview of 
 every difference. Trying it on other people's sites found two bugs that StratDeck never hit: a crash with Recharts,
 which freezes the elements it stores, and charts losing their colours. Both are fixed. StratDeck's 34 end-to-end tests
 pass too, apart from one that sometimes fails with React as well.
+
+In Safari on an iPhone 18 Pro simulator, 29 of the same features gave the same result with React and with Raptor. That
+was a one-off, by hand.
 
 Those three open-source sites are also built and compared in CI, each week and whenever Raptor's code changes.
 
