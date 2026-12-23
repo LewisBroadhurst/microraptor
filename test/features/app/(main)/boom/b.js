@@ -1,0 +1,1 @@
+"use client"; import { useState } from 'react'; export default function B() { const [x, s] = useState(false); if (x) throw new Error('boom'); return <button id="break" onClick={() => s(true)}>break</button>; }

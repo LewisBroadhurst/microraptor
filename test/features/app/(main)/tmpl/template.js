@@ -1,0 +1,1 @@
+import Counter from '../counter'; export default function T({ children }) { return <><Counter id="tmpl-count" />{children}</>; }

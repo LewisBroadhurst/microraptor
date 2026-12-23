@@ -1,0 +1,1 @@
+"use client"; export default function E() { return <p id="err">caught</p>; }

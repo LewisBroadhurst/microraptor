@@ -1,0 +1,1 @@
+export default function L({ children, side }) { return <div>{children}<aside id="side">{side}</aside></div>; }

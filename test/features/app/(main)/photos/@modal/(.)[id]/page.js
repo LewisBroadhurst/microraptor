@@ -1,0 +1,1 @@
+export default function P() { return <p id="in-modal">Photo in modal</p>; }

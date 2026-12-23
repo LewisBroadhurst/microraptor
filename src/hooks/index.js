@@ -12,6 +12,9 @@ let currentComponent;
 /** The transition being started, if any. */
 export const transition = { current: null, sync: 0 };
 
+/** The component being drawn. */
+export const self = () => currentComponent;
+
 /** Draws a component once all the code its new state shows is here. */
 function whenReady(state) {
 	const wait = state._nextValue && settle(state._nextValue[0]);

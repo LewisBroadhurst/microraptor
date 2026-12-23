@@ -1,0 +1,1 @@
+import Link from 'next/link'; export default function P() { return <><h1>Long</h1><Link id="hash" href="#far">far</Link><div style={{ height: 3000 }} /><p id="far">Far</p><Link id="down-a" href="/a">a</Link><div style={{ height: 1500 }} /></>; }

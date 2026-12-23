@@ -1,0 +1,1 @@
+import V from './v'; export default function P() { return <><h1>VT</h1><V /></>; }

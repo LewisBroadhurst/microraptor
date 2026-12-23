@@ -1,0 +1,1 @@
+import B from './b'; export default function P() { return <><h1>Boom</h1><B /></>; }

@@ -13,10 +13,10 @@ JavaScript an average page downloads, gzipped, on production builds of four site
 
 | Site | React and Next | Rex | Less |
 | --- | --- | --- | --- |
-| [Next.js blog starter](https://github.com/vercel/next.js/tree/canary/examples/blog-starter) | 146 KB | 53 KB | 64% |
-| [StratDeck](https://www.stratdeck.uk), my own site, 138 pages | 191 KB | 99 KB | 48% |
-| [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard), 38 pages | 358 KB | 264 KB | 26% |
-| [Magic UI portfolio](https://github.com/magicuidesign/portfolio), 9 pages | 360 KB | 273 KB | 24% |
+| [Next.js blog starter](https://github.com/vercel/next.js/tree/canary/examples/blog-starter) | 146 KB | 54 KB | 63% |
+| [StratDeck](https://www.stratdeck.uk), my own site, 138 pages | 191 KB | 101 KB | 47% |
+| [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard), 38 pages | 358 KB | 262 KB | 27% |
+| [Magic UI portfolio](https://github.com/magicuidesign/portfolio), 9 pages | 360 KB | 274 KB | 24% |
 
 Rex saves about 90 KB a page, so the lighter the site, the bigger the share. The three open-source sites were moved to
 Next 16.5.2 first.
@@ -31,7 +31,8 @@ How soon a tap works, averaged over six StratDeck pages, five runs each, over HT
 | 4G, repeat visit | 283 ms | 270 ms | 5% |
 
 Pages don't *appear* any sooner, because the server already draws them. All of this was measured on one Mac with the
-processor and network slowed down, not on real phones. The load times are from the day before the last two fixes.
+processor and network slowed down, not on real phones. The load times were measured before
+form actions and loading screens were added, which cost 1.5 KB a page.
 StratDeck's live site still runs React.
 
 ## Try it
@@ -54,19 +55,31 @@ Installing packages can undo it, so run it again afterwards.
 
 - **The library** is a fork of [Preact](https://github.com/preactjs/preact) that reads React Server Components and
   attaches to a page in parts: what's on screen first, the rest when the browser is idle, and whatever you touch at once.
-  It's 14.6 KB gzipped, where the `react-dom` file it replaces is 73.3 KB.
+  It's 15.3 KB gzipped, where the `react-dom` file it replaces is 73.3 KB.
 - **The router** is new. Next's fetches a page in segments and predicts routes. This one fetches the page whole, from the
   file Next already built, and keeps the layouts two pages share.
 
+## What works
+
+Links, layouts, templates, dynamic and parallel routes, intercepted routes, streaming, `loading.js`, `error.js`,
+`not-found.js`, redirects, `proxy.js`, search params, metadata, server actions, form actions, `useActionState`,
+`useFormStatus`, `useOptimistic`, `<Activity>`, and `next/link`, `form`, `image`, `script` and `dynamic`. `next dev` runs
+the real React.
+
 ## What doesn't work
 
-- Intercepted routes, more than one root layout, and Cache Components.
-- `<ViewTransition>`: pages change without the animation.
-- Untested: Firefox, `next dev`, streamed pages, forms with `useActionState`.
+- Cache Components.
+- `<ViewTransition>`: the content changes without the animation.
+- Effects inside a hidden `<Activity>` keep running. React stops them.
+- A server action that redirects loads the new page in full.
 - On one dashboard page, a chart is drawn about 16 pixels shorter than with React.
 - Chart styles made from `useId()` can break if the id's underscores are stripped out.
+- Untested: Firefox, real phones and the Pages Router.
 
 ## How it's checked
+
+`test/features.mjs` runs 45 checks of Next's features with React and with Rex, in Chromium and WebKit. All but the view
+transition animation match.
 
 `test/compare.mjs` opens a site's pages in both versions, presses the controls, follows links, goes back, and lists every
 difference. Trying it on other people's sites found two bugs that StratDeck never hit: a crash with Recharts, which freezes
@@ -75,7 +88,8 @@ from one that sometimes fails with React as well.
 
 ```bash
 npm install
-npx playwright install chromium
+npx playwright install chromium webkit
+node test/features.mjs chromium              # or webkit
 node test/compare.mjs <folder> <name> 4600   # compares <folder>/<name>-react with <folder>/<name>-rex
 ```
 

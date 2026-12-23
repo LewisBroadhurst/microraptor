@@ -1,0 +1,1 @@
+export default async function P({ params }) { return <h1>Rest {(await params).rest.join('+')}</h1>; }

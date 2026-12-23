@@ -1,0 +1,1 @@
+import Form from 'next/form'; import Q from './q'; export default async function P({ searchParams }) { return <><h1>Search {(await searchParams).q ?? 'none'}</h1><Form action="/search"><input name="q" id="form-q" /><button id="form-go">Go</button></Form><Q /></>; }

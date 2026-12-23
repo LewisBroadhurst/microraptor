@@ -1,0 +1,1 @@
+export const metadata = { title: 'B' }; export default function P() { return <h1>B</h1>; }

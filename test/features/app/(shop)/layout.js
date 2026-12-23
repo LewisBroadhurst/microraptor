@@ -1,0 +1,1 @@
+export default function Root({ children }) { return <html lang="en" data-shop="yes"><body><p id="shop">Shop root</p>{children}</body></html>; }

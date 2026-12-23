@@ -1,0 +1,1 @@
+import { H } from './h'; import { cookies } from 'next/headers'; import { bump } from './act'; export default async function P() { const n = (await cookies()).get('n')?.value ?? '0'; return <><h1>Hard</h1><p id="n">{n}</p><form action={bump.bind(null, 5)}><button id="bump">bump</button></form><H /></>; }

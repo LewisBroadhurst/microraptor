@@ -96,6 +96,11 @@ export function setProperty(dom, name, value, oldValue, namespace) {
 				dom.removeEventListener(name, proxy, useCapture);
 			}
 		}
+	} else if (typeof value == 'function' && /^(form)?action$/i.test(name)) {
+		// Run on submit, by react.js. The server wrote its own address and name
+		// here, for a form sent before this was attached.
+		dom.removeAttribute(name);
+		if (/^\$ACTION/.test(dom.getAttribute('name'))) dom.removeAttribute('name');
 	} else {
 		if (namespace == SVG_NAMESPACE) {
 			// Normalize incorrect prop usage for SVG:

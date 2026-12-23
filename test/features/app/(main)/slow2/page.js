@@ -1,0 +1,1 @@
+import { connection } from 'next/server'; export default async function P() { await connection(); await new Promise(r => setTimeout(r, 900)); return <h1>Slow2</h1>; }

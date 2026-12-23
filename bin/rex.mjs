@@ -44,6 +44,7 @@ const LIBRARY = {
   'react-dom/client.js': ['../react/rex.js', 'Client'],
 };
 const ROUTER = {
+  'sequential-call-server': `module.exports = { callServer: require('./rex-router').callServer };`,
   'components/navigator': `const { navigate, router, refresh } = require('../rex-router'); module.exports = { navigate, push: router.push, replace: router.replace, refresh };`,
   'components/links': `module.exports = require('../rex-router').Links;`,
   'components/layout-router': `const { LayoutRouter, LoadingBoundaryProvider } = require('../rex-router'); module.exports = { __esModule: true, default: LayoutRouter, LoadingBoundaryProvider };`,
@@ -60,10 +61,14 @@ const { outputFiles } = await build({
 });
 const code = outputFiles[0].text;
 
+// `next dev` keeps React and Next's router, whose warnings and hot reloading it is built on.
+const choose = (rex, original) => `module.exports = process.env.NODE_ENV === 'production' ? ${rex} : require('${original}');`;
+
 for (const [file, [from, name]] of Object.entries(LIBRARY)) {
   const target = path.join(compiled, file);
-  const text = keep(target, `${target}.original`);
-  put(target, restore ? text : `'use strict';\nmodule.exports = require('${from}').${name};\n`);
+  const original = target.replace(/\.js$/, '.next.js');
+  const text = keep(target, original);
+  put(target, restore ? text : `'use strict';\n${choose(`require('${from}').${name}`, `./${path.basename(original)}`)}\n`);
 }
 put(path.join(compiled, 'react/rex.js'), code);
 
@@ -72,7 +77,7 @@ const swap = (target, body) => {
   const text = keep(target, target.replace(/\.js$/, '.next.js'));
   put(target, router ? `'use client';\n'use strict';\n${body}\n` : text);
 };
-swap(path.join(client, 'app-index.js'), `module.exports = require('./rex-router');`);
+swap(path.join(client, 'app-index.js'), choose(`require('./rex-router')`, './app-index.next.js'));
 // Next ships its client twice, as CommonJS and as ES modules, and uses both.
 // The package's import map gives the browser Rex and the server the original.
 const imports = {};
@@ -80,7 +85,7 @@ for (const [file, body] of Object.entries(ROUTER)) {
   put(path.join(client, `${file}.rex.js`), `'use client';\n'use strict';\n${body}\n`);
   for (const dir of ['client', 'esm/client']) {
     const name = `#rex/${dir}/${file}`;
-    imports[name] = { browser: `./dist/client/${file}.rex.js`, default: `./dist/${dir}/${file}.next.js` };
+    imports[name] = { development: `./dist/${dir}/${file}.next.js`, browser: `./dist/client/${file}.rex.js`, default: `./dist/${dir}/${file}.next.js` };
     swap(path.join(next, 'dist', dir, `${file}.js`), `module.exports = require('${name}');`);
   }
 }

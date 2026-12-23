@@ -1,0 +1,1 @@
+import Image from 'next/image'; import Script from 'next/script'; import { X } from './x'; export default function P() { return <><h1>Extras</h1><Image id="img" src="/p.svg" unoptimized alt="" width={40} height={40} /><Script id="s" strategy="afterInteractive">{`window.__script = 'ran'`}</Script><X /></>; }

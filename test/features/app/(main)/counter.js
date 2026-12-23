@@ -1,0 +1,1 @@
+"use client"; import { useState } from 'react'; export default function C({ id }) { const [n, s] = useState(0); return <button id={id} onClick={() => s(n + 1)}>{n}</button>; }

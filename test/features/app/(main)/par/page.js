@@ -1,0 +1,1 @@
+import Link from 'next/link'; export default function P() { return <><h1>Par</h1><Link id="to-par-in" href="/par/in">in</Link></>; }

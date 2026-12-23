@@ -696,6 +696,7 @@ function diffElementNodes(
 	} else {
 		// Test tools and some libraries look for React's own mark on an element.
 		dom.__reactProps$p = newProps;
+		if (nodeType == 'form') dom._form = newVNode;
 		// A <template> holds its children in a separate document-fragment, both
 		// when reading existing DOM and when inserting new nodes. `parentDom` is
 		// unused from here on, so we reuse it as the container for our children.
@@ -866,6 +867,13 @@ function diffElementNodes(
 
 const call = (fn, args) => fn(...args);
 
+/** A hidden field the server added for a form sent without JavaScript. */
+function isActionField(n) {
+	const found = n.type == 'hidden' && /^\$ACTION/.test(n.name);
+	if (found) n.remove();
+	return found;
+}
+
 
 function diffElementChildren(
 	parentDom,
@@ -884,7 +892,7 @@ function diffElementChildren(
 	if (excessDomChildren)
 		excessDomChildren = slice
 			.call(parentDom.childNodes)
-			.filter(n => !besideHtml.has(n));
+			.filter(n => !besideHtml.has(n) && !isActionField(n));
 	diffChildren(
 		parentDom,
 		newChildren,

@@ -1,0 +1,5 @@
+"use client"; import { useActionState, useOptimistic, useState, useTransition } from 'react'; import { useFormStatus } from 'react-dom'; import { check, fail } from '../actions';
+export function Status() { const { pending } = useFormStatus(); return <button id="add">{pending ? 'saving' : 'add'}</button>; }
+export function State() { const [s, act, busy] = useActionState(check, { n: 0, said: '-' }); return <form action={act}><input id="word" name="word" /><button id="check">{busy ? 'busy' : 'check'}</button><p id="state">{s.n}:{s.said}</p></form>; }
+export function Client() { const [v, s] = useState('-'); return <form action={(d) => s(d.get('c'))}><input id="c" name="c" /><button id="c-go">c</button><p id="c-out">{v}</p></form>; }
+export function Hope() { const [list, set] = useState(['one']); const [shown, add] = useOptimistic(list, (l, x) => [...l, x + '?']); const [, start] = useTransition(); return <><p id="hope">{shown.join(',')}</p><button id="hope-go" onClick={() => start(async () => { add('two'); await new Promise(r => setTimeout(r, 500)); set(l => [...l, 'two']); })}>hope</button></>; }

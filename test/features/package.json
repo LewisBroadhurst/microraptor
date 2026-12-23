@@ -1,0 +1,9 @@
+{
+  "name": "rex-features",
+  "private": true,
+  "dependencies": {
+    "next": "16.5.2",
+    "react": "^19",
+    "react-dom": "^19"
+  }
+}

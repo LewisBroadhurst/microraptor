@@ -1,0 +1,1 @@
+export function generateStaticParams() { return [{ id: '1' }]; } export default async function P({ params }) { return <h1>Post {(await params).id}</h1>; }

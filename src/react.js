@@ -31,6 +31,7 @@ import { use, useSyncExternalStore } from './compat/render';
 import { lazy, Suspense } from './compat/suspense';
 
 const {
+	self,
 	transition,
 	useCallback,
 	useContext,
@@ -60,7 +61,24 @@ function jsx(type, props, key) {
 	return createVNode(type, props, key);
 }
 
-function startTransition(fn) {
+/** Gives an error to the nearest boundary above `vnode`. */
+function fail(error, vnode) {
+	try {
+		options._catchError(error, vnode);
+	} catch (e) {
+		reportError(e);
+	}
+}
+
+/** Runs `fn` as if no transition had started: what it sets shows at once. */
+function atOnce(fn) {
+	const t = transition.current;
+	transition.current = null;
+	fn();
+	transition.current = t;
+}
+
+function startTransition(fn, onError = reportError) {
 	const previous = transition.current;
 	const t = (transition.current = { n: 1, done: [] });
 	const finish = () => {
@@ -69,11 +87,16 @@ function startTransition(fn) {
 	let result;
 	try {
 		result = fn();
-	} finally {
-		transition.current = previous;
-		if (result && result.then) result.then(finish, finish);
-		else finish();
+	} catch (e) {
+		onError(e);
 	}
+	transition.current = previous;
+	if (result && result.then)
+		result.then(finish, e => {
+			onError(e);
+			finish();
+		});
+	else finish();
 	return t;
 }
 
@@ -81,9 +104,10 @@ const whenDone = (t, f) => (t.n ? t.done.push(f) : f());
 
 function useTransition() {
 	const [pending, setPending] = useState(false);
+	const me = self();
 	const start = useCallback(fn => {
-		setPending(true);
-		whenDone(startTransition(fn), () => setPending(false));
+		atOnce(() => setPending(true));
+		whenDone(startTransition(fn, e => fail(e, me._vnode)), () => setPending(false));
 	}, []);
 	return [pending, start];
 }
@@ -97,15 +121,15 @@ function useOptimistic(value, reducer) {
 		const [now, reduce] = latest.current;
 		if (!t) return;
 		// The guess itself shows at once, so it is no part of what is held.
-		transition.current = null;
-		setGuess([
-			reduce
-				? reduce(now, action)
-				: typeof action == 'function'
-					? action(now)
-					: action
-		]);
-		transition.current = t;
+		atOnce(() =>
+			setGuess([
+				reduce
+					? reduce(now, action)
+					: typeof action == 'function'
+						? action(now)
+						: action
+			])
+		);
 		t.done.push(() => setGuess(null));
 	}, []);
 	return [latest.current[0], add];
@@ -131,12 +155,19 @@ function useActionState(action, initial) {
 	const [state, setState] = useState(initial);
 	const [pending, start] = useTransition();
 	const latest = useRef();
-	latest.current = [action, state];
+	latest.current = action;
+	const now = useRef(state);
+	const last = useRef();
+	// One at a time: each gets the state the one before it left.
 	const dispatch = useCallback(payload => {
-		start(async () => {
-			const [run, now] = latest.current;
-			setState(await run(now, payload));
-		});
+		const job = async () =>
+			setState((now.current = await latest.current(now.current, payload)));
+		let mine;
+		start(() => (mine = last.current = last.current ? last.current.then(job) : job()));
+		const end = () => {
+			if (last.current == mine) last.current = null;
+		};
+		return mine.then(end, end);
 	}, []);
 	return [state, dispatch, pending];
 }
@@ -147,8 +178,116 @@ function useEffectEvent(fn) {
 	return useCallback((...args) => ref.current(...args), []);
 }
 
-const Activity = p => (p.mode == 'hidden' ? null : p.children);
+/** Hidden, its elements stay in the page unseen, so nothing in it is lost. */
+function Activity({ mode, children }) {
+	const hidden = mode == 'hidden';
+	// The server leaves out what starts hidden.
+	const [drawn, draw] = useState(!hidden);
+	const me = self();
+	useLayoutEffect(() => {
+		const each = vnode => {
+			if (!vnode) return;
+			if (typeof vnode.type != 'string') return (vnode._children || []).forEach(each);
+			const { style } = vnode._dom;
+			if (hidden) style.setProperty('display', 'none', 'important');
+			else if (style.display == 'none')
+				style.display = (vnode.props.style || {}).display || '';
+		};
+		each(me._vnode);
+	});
+	useEffect(() => draw(true), []);
+	return drawn || !hidden ? children : null;
+}
 builtins['react.activity'] = Activity;
+
+// ---- Forms -----------------------------------------------------------------
+
+const IDLE = { pending: false, data: null, method: null, action: null };
+const forms = new WeakMap(); // form -> { now, count, watchers }
+
+function statusOf(form) {
+	let status = forms.get(form);
+	if (!status) forms.set(form, (status = { now: IDLE, count: 0, watchers: new Set() }));
+	return status;
+}
+
+function useFormStatus() {
+	const [now, set] = useState(IDLE);
+	const me = self();
+	useLayoutEffect(() => {
+		let vnode = me._vnode;
+		while (vnode && vnode.type != 'form') vnode = vnode._parent;
+		if (!vnode) return;
+		const status = statusOf(vnode._dom);
+		status.watchers.add(set);
+		set(status.now);
+		return () => status.watchers.delete(set);
+	}, []);
+	return now;
+}
+
+function resetForm(form) {
+	form.reset();
+	// Fields whose value a component holds keep it.
+	for (const el of form.elements) {
+		const { value, defaultValue, checked } = el.__reactProps$p || {};
+		const isSelect = el.localName == 'select';
+		const v = value == null && isSelect ? defaultValue : value;
+		if (v != null) {
+			if (isSelect && el.multiple)
+				for (const o of el.options) o.selected = v.includes(o.value);
+			else el.value = v;
+		}
+		if (checked != null) el.checked = checked;
+	}
+}
+
+const actionOf = ({ target, submitter }) => {
+	const own = submitter && submitter.__reactProps$p;
+	return own && own.formAction != null
+		? own.formAction
+		: (target.__reactProps$p || {}).action;
+};
+
+function submit(event) {
+	if (event.defaultPrevented) return;
+	event.preventDefault();
+	const { target: form, submitter } = event;
+	const action = actionOf(event);
+	const data = new FormData(form, submitter);
+	const status = statusOf(form);
+	const tell = now => {
+		status.now = now;
+		status.watchers.forEach(set => set(now));
+	};
+	let failed;
+	status.count++;
+	tell({ pending: true, data, method: form.method, action });
+	whenDone(
+		startTransition(
+			async () => void (await action(data)),
+			e => {
+				failed = true;
+				fail(e, form._form);
+			}
+		),
+		() => {
+			if (!--status.count) tell(IDLE);
+			if (!failed) resetForm(form);
+		}
+	);
+}
+
+// Added as each submit arrives, so the form's own `onSubmit` comes first.
+if (typeof document != 'undefined')
+	document.addEventListener(
+		'submit',
+		event => {
+			if (typeof actionOf(event) == 'function')
+				event.target.addEventListener('submit', submit, { once: true });
+		},
+		true
+	);
 
 const noop = () => {};
 
@@ -161,8 +300,10 @@ export const React = {
 	PureComponent,
 	StrictMode: Fragment,
 	Suspense,
+	ViewTransition: Fragment,
 	addTransitionType: noop,
 	cache: fn => fn,
+	cacheSignal: () => null,
 	captureOwnerStack: noop,
 	cloneElement,
 	createContext,
@@ -284,10 +425,14 @@ export const ReactDOM = {
 	preinitModule: hints.M,
 	preload: (href, o) => hints.L(href, o.as, o),
 	preloadModule: hints.m,
-	requestFormReset: form => form.reset(),
+	requestFormReset(form) {
+		const t = transition.current;
+		if (t) t.done.push(() => resetForm(form));
+		else resetForm(form);
+	},
 	unstable_batchedUpdates: (fn, arg) => fn(arg),
 	useFormState: useActionState,
-	useFormStatus: () => ({ pending: false, data: null, method: null, action: null }),
+	useFormStatus,
 	version
 };
 

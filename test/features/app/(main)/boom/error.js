@@ -1,0 +1,1 @@
+"use client"; export default function E({ error, reset }) { return <><p id="err">{error.message}</p><button id="reset" onClick={reset}>reset</button></>; }

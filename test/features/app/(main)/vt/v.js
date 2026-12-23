@@ -1,0 +1,1 @@
+"use client"; import { ViewTransition, startTransition, useState } from 'react'; export default function V() { const [x, s] = useState(0); return <><button id="vt" onClick={() => startTransition(() => s(x + 1))}>vt</button><ViewTransition key={x}><p id="vt-out">{x}</p></ViewTransition></>; }

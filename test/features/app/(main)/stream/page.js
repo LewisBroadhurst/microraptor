@@ -1,0 +1,2 @@
+import { Suspense } from 'react'; import { connection } from 'next/server'; import Counter from '../counter'; async function Late() { await connection(); await new Promise(r => setTimeout(r, 1500)); return <p id="late">Late <Counter id="late-count" /></p>; }
+export default function P() { return <><h1>Stream</h1><Counter id="early-count" /><Suspense fallback={<p id="wait">Waiting</p>}><Late /></Suspense></>; }

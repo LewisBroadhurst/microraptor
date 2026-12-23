@@ -6,8 +6,8 @@
 // built for it. Layouts shared with the page on screen keep their state.
 //
 // bin/rex.mjs puts this at next/dist/client/rex-router.js.
-// Not here yet: intercepted routes, several root layouts,
-// Cache Components.
+// Another root layout is loaded as a new document, as in Next.
+// Not here yet: Cache Components.
 const React = require('react');
 const { jsx, jsxs } = require('react/jsx-runtime');
 const { flushSync } = require('react-dom');
@@ -26,6 +26,7 @@ const { onRecoverableError } = require('./react-client-callbacks/on-recoverable-
 const { onCaughtError, onUncaughtError } = require('./react-client-callbacks/error-boundary-callbacks');
 const { addBasePath } = require('./add-base-path');
 const { removeBasePath } = require('./remove-base-path');
+const { setCacheBustingSearchParam } = require('./components/router-reducer/set-cache-busting-search-param');
 
 const { Fragment, Suspense, startTransition, use, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 const { LayoutRouterContext, TemplateContext } = Contexts;
@@ -73,11 +74,26 @@ function merge(old, next, search) {
     return next;
   }
   const slots = {};
+  let changed = false;
   for (const name in next.slots) {
     const [was, now] = [old.slots[name], next.slots[name]];
     slots[name] = was && now.segment === '__DEFAULT__' ? was : merge(was, now, search);
+    if (!was || keyOf(was.segment) !== keyOf(slots[name].segment)) changed = true;
   }
-  return node(old.segment, old.data, slots, search);
+  const merged = node(old.segment, old.data, slots, search);
+  merged.isChanged = changed;
+  return merged;
+}
+
+/**
+ * Lets the page show before what is under a new `loading.js` is here.
+ * React waits for all of a plain object, and not for one with a prototype.
+ */
+function showLoading(node, isNew) {
+  isNew ||= node.isNew;
+  if (node.data.r?.props?.loading && (isNew || node.isChanged)) {
+    node.slots = Object.assign(Object.create({}), node.slots);
+  } else for (const name in node.slots) showLoading(node.slots[name], isNew);
 }
 
 const remember = (map, key, value, most) => {
@@ -106,18 +122,21 @@ async function callServer(id, args) {
   const { a: result } = await decode(response.body, references);
   const changed = response.headers.get('x-action-revalidated');
   if (changed && changed !== '0') {
-    fetched.clear();
-    refresh();
+    await refresh();
   }
   return result;
 }
 
 /** A page's data, or null when only the browser itself can open the address. */
-async function request(url, priority) {
+async function request(url, priority, from) {
   const to = new URL(url);
   to.hash = '';
-  to.search += `${to.search ? '&' : '?'}_rsc`;
-  const response = await fetch(to, { headers: { rsc: '1' }, credentials: 'same-origin', priority });
+  const headers = { rsc: '1' };
+  if (from) {
+    headers['next-url'] = from;
+    await setCacheBustingSearchParam(to, headers);
+  } else to.search += `${to.search ? '&' : '?'}_rsc`;
+  const response = await fetch(to, { headers, credentials: 'same-origin', priority });
   if (!response.ok || !response.headers.get('content-type')?.startsWith('text/x-component')) return null;
   const root = await decode(response.body);
   if (root.b !== build || root.n !== undefined || !root.t) return null;
@@ -130,13 +149,19 @@ async function request(url, priority) {
   return { root, href, fixed: response.headers.has('x-nextjs-prerender') };
 }
 
-function load(url, priority) {
-  const at = url.pathname + url.search;
+/** `from` is the page on screen, for a route that shows over it, such as a photo in a dialog. */
+function load(url, priority, from) {
+  const plain = loadAs(url.pathname + url.search, url, priority);
+  return from ? plain.then((answer) => (answer?.root.i ? loadAs(`${url.pathname + url.search} ${from}`, url, priority, from) : answer)) : plain;
+}
+
+function loadAs(at, url, priority, from) {
   const hit = fetched.get(at);
   if (hit && hit.until > Date.now()) return hit.answer;
-  const entry = { answer: request(url, priority).catch(() => null), until: Date.now() + 30_000 };
+  const entry = { answer: request(url, priority, from).catch(() => null), until: Date.now() + 30_000 };
   remember(fetched, at, entry, 50);
   entry.answer.then((answer) => {
+    if (answer) answer.at = at;
     if (answer?.fixed) entry.until = Date.now() + 300_000;
     else if (!answer) fetched.delete(at);
   });
@@ -150,13 +175,18 @@ function markLink(link) {
   pendingLink = link;
 }
 
+/** Whether a page shows over the one it was opened from: its folder starts (.) or (..). */
+const isOver = ({ segment, slots }) => /"\(\.{1,3}\)/.test(JSON.stringify([segment])) || Object.values(slots).some(isOver);
+const under = () => page.under ?? removeBasePath(location.pathname);
+
 const hrefOf = (url) => url.pathname + url.search + url.hash;
 
 /** Loads an address and shows it once it and its code are here. */
-function open(url, { write, scroll = false, link = null, fresh = false }) {
+function open(url, { write, scroll = false, link = null, fresh = false, from }) {
   const mine = ++turn;
   waiting = true;
-  const next = load(url).then((answer) => {
+  const loading = load(url, undefined, from);
+  const next = loading.then((answer) => {
     if (mine !== turn) return never;
     waiting = false;
     if (!answer) {
@@ -164,14 +194,19 @@ function open(url, { write, scroll = false, link = null, fresh = false }) {
       return never;
     }
     const { root, href, fixed } = answer;
-    if (!fixed) fetched.delete(url.pathname + url.search);
-    const tree = read(root.t.t, root.q);
+    if (!fixed) fetched.delete(answer.at);
+    let tree = read(root.t.t, root.q);
+    const over = from && isOver(tree);
+    if (!fresh || over) {
+      tree = merge(page.tree, tree, root.q);
+      if (!fixed && !fresh) showLoading(tree);
+    }
     page = {
-      tree: fresh ? tree : merge(page.tree, tree, root.q),
+      tree,
       head: root.t.h,
       id: write === 'push' ? `${started}-${++ids}` : page.id,
       href: href ? href + url.hash : hrefOf(url),
-      write, scroll,
+      write, scroll: scroll && !over, under: over ? from : null,
     };
     return page;
   });
@@ -179,6 +214,7 @@ function open(url, { write, scroll = false, link = null, fresh = false }) {
     markLink(link);
     show(next);
   });
+  return loading;
 }
 
 function navigate(href, type = 'push', scrolling = 0, link = null, transitionTypes, intent) {
@@ -199,7 +235,7 @@ function navigate(href, type = 'push', scrolling = 0, link = null, transitionTyp
     startTransition(() => { markLink(link); show(page); });
     return;
   }
-  open(url, { write: type, scroll, link });
+  open(url, { write: type, scroll, link, from: under() });
 }
 
 function announce(url, type) {
@@ -210,12 +246,12 @@ function announce(url, type) {
 
 const refresh = () => {
   fetched.clear();
-  open(new URL(location.href), { write: 'replace', fresh: true });
+  return open(new URL(location.href), { write: 'replace', fresh: true, from: page.under });
 };
 
 const prefetch = (href) => {
   const url = new URL(addBasePath(href), location.href);
-  if (url.origin === location.origin && !navigator.connection?.saveData) load(url, 'low');
+  if (url.origin === location.origin && !navigator.connection?.saveData) load(url, 'low', under());
 };
 
 const router = {
@@ -223,7 +259,7 @@ const router = {
   forward: () => history.forward(),
   push: (href, options) => navigate(href, 'push', options?.scroll === false ? NO_SCROLL : 0),
   replace: (href, options) => navigate(href, 'replace', options?.scroll === false ? NO_SCROLL : 0),
-  prefetch, refresh, hmrRefresh: refresh, bfcacheId: '0',
+  prefetch, refresh: () => void refresh(), hmrRefresh: refresh, bfcacheId: '0',
 };
 
 // ---- History ---------------------------------------------------------------
@@ -442,4 +478,4 @@ async function hydrate(modules) {
   else startTransition(() => { hydrateRoot(document, app, options); });
 }
 
-module.exports = { hydrate, navigate, router, prefetch, refresh, LayoutRouter, LoadingBoundaryProvider, Links };
+module.exports = { callServer, hydrate, navigate, router, prefetch, refresh, LayoutRouter, LoadingBoundaryProvider, Links };

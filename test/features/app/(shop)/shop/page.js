@@ -1,0 +1,1 @@
+import Link from 'next/link'; export default function P() { return <><h1>Shop</h1><Link id="shop-home" href="/">home</Link></>; }

@@ -1,0 +1,1 @@
+"use client"; import { Suspense } from 'react'; import { usePathname, useParams, useSearchParams, useSelectedLayoutSegment } from 'next/navigation'; function P() { return <p id="where">{usePathname()}|{JSON.stringify(useParams())}|{String(useSearchParams())}|{useSelectedLayoutSegment()}</p>; } export default function W() { return <Suspense><P /></Suspense>; }

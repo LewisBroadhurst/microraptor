@@ -1,0 +1,1 @@
+export default { experimental: { viewTransition: true }, typescript: { ignoreBuildErrors: true } };
