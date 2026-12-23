@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Install, size and next dev, project: install, browser: chromium }
+          - { name: "Install, size and next dev", project: install, browser: chromium }
           - { name: Features in Chromium, project: chromium, browser: chromium }
           - { name: Features in WebKit, project: webkit, browser: webkit }
     steps:
