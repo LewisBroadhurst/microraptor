@@ -101,19 +101,24 @@ function showLoading(node, isNew) {
 }
 
 /**
- * Whether Next's answer to a prefetch has a `loading.js` to show. It leaves out the
- * data of what is under one, which then waits.
+ * Whether Next's answer to a prefetch can be shown: it has a new `loading.js`, and
+ * everything whose data it leaves out is under one. Anything else would wait with
+ * nothing to show, so every part is looked at, also under layouts that stay.
  */
-function isShell(node, isNew) {
-  if (!node.data) return false;
-  isNew ||= node.isNew;
-  const slots = Object.values(node.slots);
-  if (node.data.r?.props?.loading && (isNew || node.isChanged)) {
-    // A layout that stays may have a closer loading.js under it, which this answer leaves out.
-    if (!isNew && slots.some(hasLoading)) return false;
-    return true;
-  }
-  return slots.length > 0 && slots.every((slot) => (slot.isNew || slot.isChanged || isNew ? isShell(slot, isNew) : slot.data));
+function isShell(tree) {
+  let found = false;
+  const canShow = (node, isNew) => {
+    if (!node.data) return false;
+    isNew ||= node.isNew;
+    const slots = Object.values(node.slots);
+    if (node.data.r?.props?.loading && (isNew || node.isChanged)) {
+      found = true;
+      // A layout that stays may have a closer loading.js under it, which this answer leaves out.
+      return isNew || !slots.some(hasLoading);
+    }
+    return slots.every((slot) => canShow(slot, isNew));
+  };
+  return canShow(tree) && found;
 }
 const hasLoading = ({ hints, slots }) => (hints & HAS_LOADING) !== 0 || Object.values(slots).some(hasLoading);
 
