@@ -14,14 +14,14 @@ JavaScript an average page downloads, gzipped, on production builds of four site
 | Site | React and Next | Rex | Less |
 | --- | --- | --- | --- |
 | [Next.js blog starter](https://github.com/vercel/next.js/tree/canary/examples/blog-starter) | 146 KB | 53 KB | 64% |
-| My own site, 138 pages | 191 KB | 99 KB | 48% |
+| [StratDeck](https://www.stratdeck.uk), my own site, 138 pages | 191 KB | 99 KB | 48% |
 | [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard), 38 pages | 358 KB | 264 KB | 26% |
 | [Magic UI portfolio](https://github.com/magicuidesign/portfolio), 9 pages | 360 KB | 273 KB | 24% |
 
 Rex saves about 90 KB a page, so the lighter the site, the bigger the share. The three open-source sites were moved to
 Next 16.5.2 first.
 
-How soon a tap works, averaged over six pages of my own site, five runs each, over HTTP/2:
+How soon a tap works, averaged over six StratDeck pages, five runs each, over HTTP/2:
 
 | Connection | React and Next | Rex | Sooner |
 | --- | --- | --- | --- |
@@ -32,6 +32,7 @@ How soon a tap works, averaged over six pages of my own site, five runs each, ov
 
 Pages don't *appear* any sooner, because the server already draws them. All of this was measured on one Mac with the
 processor and network slowed down, not on real phones. The load times are from the day before the last two fixes.
+StratDeck's live site still runs React.
 
 ## Try it
 
@@ -68,8 +69,8 @@ Installing packages can undo it, so run it again afterwards.
 ## How it's checked
 
 `test/compare.mjs` opens a site's pages in both versions, presses the controls, follows links, goes back, and lists every
-difference. Trying it on other people's sites found two bugs that my own never hit: a crash with Recharts, which freezes
-the elements it stores, and charts losing their colours. Both are fixed. My site's 34 end-to-end tests pass too, apart
+difference. Trying it on other people's sites found two bugs that StratDeck never hit: a crash with Recharts, which freezes
+the elements it stores, and charts losing their colours. Both are fixed. StratDeck's 34 end-to-end tests pass too, apart
 from one that sometimes fails with React as well.
 
 ```bash
