@@ -43,12 +43,26 @@ const LIBRARY = {
   'react-dom/index.js': ['../react/rex.js', 'ReactDOM'],
   'react-dom/client.js': ['../react/rex.js', 'Client'],
 };
-const ROUTER = {
-  'sequential-call-server': `module.exports = { callServer: require('./rex-router').callServer };`,
-  'components/navigator': `const { navigate, router, refresh } = require('../rex-router'); module.exports = { navigate, push: router.push, replace: router.replace, refresh };`,
-  'components/links': `module.exports = require('../rex-router').Links;`,
-  'components/layout-router': `const { LayoutRouter, LoadingBoundaryProvider } = require('../rex-router'); module.exports = { __esModule: true, default: LayoutRouter, LoadingBoundaryProvider };`,
-};
+// Next's files that Rex's router stands in for.
+const ROUTER = ['client/sequential-call-server', 'client/components/navigator', 'client/components/links', 'client/components/layout-router'];
+// Next's files that go in the same file as the router. The rest of Next, and the
+// site, take them from there, so there is one of each.
+const PACKED = [
+  'client/app-dir/link',
+  'client/components/builtin/global-error',
+  'client/components/client-page',
+  'client/components/client-segment',
+  'client/components/error-boundary',
+  'client/components/http-access-fallback/error-boundary',
+  'client/components/navigation',
+  'client/components/redirect-boundary',
+  'client/components/render-from-template-context',
+  'client/react-client-callbacks/on-recoverable-error',
+  'lib/framework/boundary-components',
+  'shared/lib/app-router-context.shared-runtime',
+  'shared/lib/hooks-client-context.shared-runtime',
+  'shared/lib/server-inserted-html.shared-runtime',
+];
 
 const { outputFiles } = await build({
   entryPoints: [path.join(src, 'react.js')],
@@ -73,24 +87,118 @@ for (const [file, [from, name]] of Object.entries(LIBRARY)) {
 put(path.join(compiled, 'react/rex.js'), code);
 
 const router = !restore && !flag('next-router');
-const swap = (target, body) => {
-  const text = keep(target, target.replace(/\.js$/, '.next.js'));
-  put(target, router ? `'use client';\n'use strict';\n${body}\n` : text);
-};
-swap(path.join(client, 'app-index.js'), choose(`require('./rex-router')`, './app-index.next.js'));
+const dist = path.join(next, 'dist');
+const imports = {};
+if (router) {
+  const esm = path.join(dist, 'esm');
+  const ours = path.join(src, 'router.js');
+  const crash = path.join(src, 'global-error.js');
+  const crashFile = path.join(esm, 'client/components/builtin/global-error');
+  // Next's own file, also when Rex is in already.
+  const original = (file) => [`${file}.browser.js`, `${file}.next.js`, `${file}.js`].find((f) => existsSync(f));
+  const { outputFiles } = await build({
+    stdin: {
+      contents: [
+        `import * as router from 'rex-router';`,
+        ...PACKED.map((file, i) => `import * as m${i} from ${JSON.stringify(path.join(esm, file))};`),
+        `const all = [router, ${PACKED.map((_, i) => `m${i}`).join(', ')}];`,
+        `for (const m of all) Object.defineProperty(m, '__esModule', { value: true });`,
+        'module.exports = all;',
+      ].join('\n'),
+      resolveDir: esm,
+    },
+    bundle: true, write: false, format: 'cjs', target: 'es2022', legalComments: 'none',
+    minify: !flag('debug'),
+    // Next's build fills in the rest of `process.env`.
+    define: {
+      'process.env.NODE_ENV': '"production"', 'process.env.__NEXT_DEV_SERVER': 'false',
+      'process.env.__NEXT_CACHE_COMPONENTS': 'false', 'process.env.__NEXT_EXPOSE_TESTING_API': 'false',
+    },
+    plugins: [{
+      name: 'next',
+      setup(build) {
+        build.onResolve({ filter: /.*/ }, ({ path: id, resolveDir, kind }) => {
+          if (id === 'rex-router') return { path: ours };
+          if (!/^[./]/.test(id) || kind === 'dynamic-import') return { path: id, external: true };
+          const file = path.resolve(resolveDir, id).replace(/\.js$/, '');
+          if (ROUTER.includes(path.relative(esm, file))) return { path: ours };
+          if (file === crashFile) return { path: crash };
+          return { path: original(file) ?? original(path.join(file, 'index')), sideEffects: false };
+        });
+        build.onLoad({ filter: /\.js$/ }, ({ path: file }) => ({
+          contents: readFileSync(file, 'utf8').replaceAll('typeof window', '"object"'),
+          resolveDir: file === ours ? path.join(esm, 'client') : path.dirname(file),
+        }));
+      },
+    }],
+  });
+  put(path.join(client, 'rex-next.js'), outputFiles[0].text);
+}
+
+// What reads a page's data. Packing up what a server action is given is about a quarter
+// of it, so that part is fetched once a page has an action.
+for (const bundler of ['turbopack', 'webpack']) {
+  const folder = path.join(compiled, `react-server-dom-${bundler}`);
+  const target = path.join(folder, 'client.browser.js');
+  const text = keep(target, path.join(folder, 'client.browser.next.js'));
+  put(target, router ? `'use strict';\n${choose(`require('./rex-client.js')`, './client.browser.next.js')}\n` : text);
+  if (!router) continue;
+  const known = /knownServerReferences = new WeakMap\(\)/;
+  const register = /function registerBoundServerReference\([^)]*\) \{/;
+  const source = readFileSync(path.join(folder, `cjs/react-server-dom-${bundler}-client.browser.production.js`), 'utf8');
+  if (!known.test(source) || !register.test(source)) fail("This copy of Next has a page reader Rex doesn't know.");
+  const module = source.replace('"use strict";', '')
+    .replace(/^var (\w+) = require\("([^"]+)"\);/gm, 'import * as $1 from "$2";')
+    .replace(/^exports\.(\w+) = /gm, 'export const $1 = ');
+  const client = `${module.replace(register, (start) => `${start}\n  loadReply().catch(() => {});`)}
+export const known = knownServerReferences;
+let reply;
+export function loadReply() {
+  return (reply ??= import('./rex-reply.js').catch((error) => { reply = null; throw error; }));
+}`;
+  const pack = async (file, names, contents) => {
+    const { outputFiles } = await build({
+      stdin: { contents: `export { ${names} } from 'whole';`, resolveDir: folder },
+      bundle: true, write: false, format: 'cjs', target: 'es2022', legalComments: 'none', minify: !flag('debug'),
+      external: ['react-dom', './rex-client.js', './rex-reply.js'],
+      plugins: [{
+        name: 'whole',
+        setup(build) {
+          build.onResolve({ filter: /^whole$/ }, () => ({ path: 'whole', namespace: 'whole' }));
+          build.onLoad({ filter: /.*/, namespace: 'whole' }, () => ({ contents, resolveDir: folder }));
+        },
+      }],
+    });
+    put(path.join(folder, file), outputFiles[0].text);
+  };
+  await pack('rex-client.js', 'createFromFetch, createFromReadableStream, createServerReference, createTemporaryReferenceSet, registerServerReference, known, loadReply', client);
+  await pack('rex-reply.js', 'encodeReply', `import { known as shared } from './rex-client.js';\n${module.replace(known, 'knownServerReferences = shared')}`);
+}
+
+const index = path.join(client, 'app-index.js');
+const indexText = keep(index, index.replace(/\.js$/, '.next.js'));
+put(index, router ? `'use strict';\n${choose(`require('./rex-next')[0]`, './app-index.next.js')}\n` : indexText);
 // Next ships its client twice, as CommonJS and as ES modules, and uses both.
 // The package's import map gives the browser Rex and the server the original.
-const imports = {};
-for (const [file, body] of Object.entries(ROUTER)) {
-  put(path.join(client, `${file}.rex.js`), `'use client';\n'use strict';\n${body}\n`);
-  for (const dir of ['client', 'esm/client']) {
-    const name = `#rex/${dir}/${file}`;
-    imports[name] = { development: `./dist/${dir}/${file}.next.js`, browser: `./dist/client/${file}.rex.js`, default: `./dist/${dir}/${file}.next.js` };
-    swap(path.join(next, 'dist', dir, `${file}.js`), `module.exports = require('${name}');`);
+for (const [i, file] of [...ROUTER, ...PACKED].entries()) {
+  const part = Math.max(0, i - ROUTER.length + 1);
+  for (const dir of ['', 'esm/']) {
+    const target = path.join(dist, dir, `${file}.js`);
+    const text = keep(target, target.replace(/\.js$/, '.next.js'));
+    const start = /^['"]use client['"]/.test(text) ? `'use client';\n'use strict';\n` : `'use strict';\n`;
+    const name = `#rex/${dir}${file}`;
+    const own = `./dist/${dir}${file}.next.js`;
+    imports[name] = { development: own, browser: `./dist/${file}.rex.js`, default: own };
+    put(target, router ? `${start}module.exports = require('${name}');\n` : text);
+    const to = path.relative(path.dirname(path.join(dist, file)), path.join(client, 'rex-next'));
+    // Turbopack copies a small group of shared modules into every file that needs it, and
+    // counts comments in the size. Without this, what a site keeps beside its links is sent
+    // several times. The comment is gone from what a browser gets.
+    const weight = file === 'client/app-dir/link' ? `/* ${'As big as the file it replaces. '.repeat(Math.ceil(text.length / 32))}*/\n` : '';
+    put(path.join(dist, `${file}.rex.js`), `${start}${weight}module.exports = require('${to.startsWith('.') ? to : `./${to}`}')[${part}];\n`);
   }
 }
 put(manifest, `${JSON.stringify(router ? { ...pkg, imports } : pkg, null, 2)}\n`);
-put(path.join(client, 'rex-router.js'), readFileSync(path.join(src, 'router.js'), 'utf8'));
 
 console.log(restore ? "React and Next's router are back. Build your site again."
   : `Rex is in: ${(gzipSync(code, { level: 9 }).length / 1000).toFixed(1)} KB gzipped. Build your site as usual.`);

@@ -75,20 +75,23 @@ const TRIES = {
  'no JavaScript': ['/hard', async (p) => { await p.click('#bump'); await p.waitForTimeout(700); return p.textContent('#n'); }, 'load', { javaScriptEnabled: false }],
  'modal: open, back, open, reload': ['/photos', async (p) => { const at = async () => `${await p.locator('#in-modal').count()}${await p.locator('h1').first().textContent()}`; const o = []; await p.click('#photo'); await p.waitForTimeout(500); o.push(await at()); await p.goBack(); await p.waitForTimeout(400); o.push(await at()); await p.goForward(); await p.waitForTimeout(400); o.push(await at()); await p.reload(); await p.waitForTimeout(500); o.push(await at()); return o.join(' > '); }],
  'loading screen timing': ['/', async (p) => { await p.evaluate(() => { window.__seen = []; new MutationObserver(() => { const t = document.querySelector('#loading') ? 'loading' : document.querySelector('h1')?.textContent; if (window.__seen.at(-1) !== t) window.__seen.push(t); }).observe(document.body, { childList: true, subtree: true }); }); await p.click('#to-slow'); await p.waitForSelector('h1:text("Slow")'); return p.evaluate(() => window.__seen.join(' > ')); }],
+ 'a crash nothing catches': ['/crash', async (p) => { await p.click('#break'); await p.waitForSelector('text=load'); await p.waitForTimeout(400); return (await p.locator('body').innerText()).replace(/\s+/g, ' ') + ' ' + await p.locator('button').count(); }],
  'the page you leave a loading screen for': ['/', async (p) => { await p.click('#to-slow'); await p.waitForTimeout(150); await p.click('#to-a'); await p.waitForTimeout(1600); return `${await p.textContent('h1')} ${await p.locator('h1').count()} ${new URL(p.url()).pathname}`; }],
 };
 
 // ---- Try them --------------------------------------------------------------
 
-const browser = await playwright[engine].launch();
 const servers = [];
 process.on('exit', () => servers.forEach((server) => server.kill()));
+setTimeout(() => { console.error(`${engine}: stopped, a check never finished`); process.exit(1); }, 120_000).unref();
 const got = {};
 for (const [i, kind] of ['react', 'rex'].entries()) {
   const origin = `http://localhost:${4700 + i}`;
   servers.push(spawn('node', [NEXT, 'start', '--port', String(4700 + i)], { cwd: path.join(work, kind), stdio: 'ignore' }));
   while (!(await fetch(origin).catch(() => null))) await new Promise((r) => setTimeout(r, 200));
   got[kind] = {};
+  // One browser each: WebKit stops answering after about 78 pages.
+  const browser = await playwright[engine].launch();
   const todo = Object.entries(TRIES);
   await Promise.all([1, 2, 3].map(async () => {
     for (let next; (next = todo.shift()); ) {
@@ -110,8 +113,8 @@ for (const [i, kind] of ['react', 'rex'].entries()) {
       await context.close();
     }
   }));
+  await browser.close();
 }
-await browser.close();
 
 let same = 0;
 for (const name in TRIES) {

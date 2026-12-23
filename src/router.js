@@ -5,33 +5,35 @@
 // at routes it hasn't seen. This asks for a page whole: the file Next already
 // built for it. Layouts shared with the page on screen keep their state.
 //
-// bin/rex.mjs puts this at next/dist/client/rex-router.js.
+// bin/rex.mjs packs it with the parts of Next it uses, as next/dist/client/rex-next.js.
+// The imports are from next/dist/esm/client. What other files take from Next's
+// router (links, navigator, layout-router, sequential-call-server) is exported here.
 // Another root layout is loaded as a new document, as in Next.
 // Not here yet: Cache Components.
-const React = require('react');
-const { jsx, jsxs } = require('react/jsx-runtime');
-const { flushSync } = require('react-dom');
-const { createRoot, hydrateRoot } = require('react-dom/client');
-const { createFromReadableStream, createTemporaryReferenceSet, encodeReply } = require('react-server-dom-webpack/client');
-const Contexts = require('../shared/lib/app-router-context.shared-runtime');
-const Hooks = require('../shared/lib/hooks-client-context.shared-runtime');
-const { ErrorBoundary } = require('./components/error-boundary');
-const { HTTPAccessFallbackBoundary } = require('./components/http-access-fallback/error-boundary');
-const { RedirectBoundary } = require('./components/redirect-boundary');
-const { isRedirectError } = require('./components/redirect-error');
-const { getURLFromRedirectError } = require('./components/redirect');
-const { AppRouterAnnouncer } = require('./components/app-router-announcer');
-const { getParamValueFromCacheKey } = require('./route-params');
-const { onRecoverableError } = require('./react-client-callbacks/on-recoverable-error');
-const { onCaughtError, onUncaughtError } = require('./react-client-callbacks/error-boundary-callbacks');
-const { addBasePath } = require('./add-base-path');
-const { removeBasePath } = require('./remove-base-path');
-const { setCacheBustingSearchParam } = require('./components/router-reducer/set-cache-busting-search-param');
+import React from 'react';
+import { jsx, jsxs } from 'react/jsx-runtime';
+import { flushSync } from 'react-dom';
+import { createRoot, hydrateRoot } from 'react-dom/client';
+import { createFromReadableStream, createTemporaryReferenceSet, loadReply } from 'react-server-dom-webpack/client';
+import * as Contexts from '../shared/lib/app-router-context.shared-runtime';
+import * as Hooks from '../shared/lib/hooks-client-context.shared-runtime';
+import { ErrorBoundary } from './components/error-boundary';
+import { HTTPAccessFallbackBoundary } from './components/http-access-fallback/error-boundary';
+import { RedirectBoundary } from './components/redirect-boundary';
+import { isRedirectError } from './components/redirect-error';
+import { getURLFromRedirectError } from './components/redirect';
+import { AppRouterAnnouncer } from './components/app-router-announcer';
+import { getParamValueFromCacheKey } from './route-params';
+import { onRecoverableError } from './react-client-callbacks/on-recoverable-error';
+import { onCaughtError, onUncaughtError } from './react-client-callbacks/error-boundary-callbacks';
+import { addBasePath } from './add-base-path';
+import { removeBasePath } from './remove-base-path';
+import { setCacheBustingSearchParam } from './components/router-reducer/set-cache-busting-search-param';
 
 const { Fragment, Suspense, startTransition, use, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 const { LayoutRouterContext, TemplateContext } = Contexts;
-const LINK_IDLE = { pending: false };
-const LINK_PENDING = { pending: true };
+export const IDLE_LINK_STATUS = { pending: false };
+export const PENDING_LINK_STATUS = { pending: true };
 const NO_SCROLL = 1;
 const never = new Promise(() => {});
 
@@ -105,7 +107,8 @@ const remember = (map, key, value, most) => {
 const decode = (body, temporaryReferences) => createFromReadableStream(body, { callServer, temporaryReferences });
 
 /** Runs a server action. If it changed what pages show, or sent the reader elsewhere, that follows. */
-async function callServer(id, args) {
+export async function callServer(id, args) {
+  const { encodeReply } = await loadReply();
   const references = createTemporaryReferenceSet();
   const response = await fetch(location.pathname + location.search, {
     method: 'POST',
@@ -170,8 +173,8 @@ function loadAs(at, url, priority, from) {
 
 let pendingLink = null;
 function markLink(link) {
-  pendingLink?.setOptimisticLinkStatus?.(LINK_IDLE);
-  link?.setOptimisticLinkStatus?.(LINK_PENDING);
+  pendingLink?.setOptimisticLinkStatus?.(IDLE_LINK_STATUS);
+  link?.setOptimisticLinkStatus?.(PENDING_LINK_STATUS);
   pendingLink = link;
 }
 
@@ -217,7 +220,7 @@ function open(url, { write, scroll = false, link = null, fresh = false, from }) 
   return loading;
 }
 
-function navigate(href, type = 'push', scrolling = 0, link = null, transitionTypes, intent) {
+export function navigate(href, type = 'push', scrolling = 0, link = null, transitionTypes, intent) {
   if (/^[\s\u0000-\u001f]*j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:/i.test(href)) {
     throw new Error('Next.js has blocked a javascript: URL as a security precaution.');
   }
@@ -244,7 +247,7 @@ function announce(url, type) {
   }
 }
 
-const refresh = () => {
+export const refresh = () => {
   fetched.clear();
   return open(new URL(location.href), { write: 'replace', fresh: true, from: page.under });
 };
@@ -254,7 +257,7 @@ const prefetch = (href) => {
   if (url.origin === location.origin && !navigator.connection?.saveData) load(url, 'low', under());
 };
 
-const router = {
+export const router = {
   back: () => history.back(),
   forward: () => history.forward(),
   push: (href, options) => navigate(href, 'push', options?.scroll === false ? NO_SCROLL : 0),
@@ -389,7 +392,7 @@ function Segment({ node, params, page, path }) {
   return jsx(LayoutRouterContext.Provider, { value, children: content });
 }
 
-function LayoutRouter({ parallelRouterKey: name, error, errorStyles, errorScripts, templateStyles, templateScripts, template, notFound, forbidden, unauthorized }) {
+export function LayoutRouter({ parallelRouterKey: name, error, errorStyles, errorScripts, templateStyles, templateScripts, template, notFound, forbidden, unauthorized }) {
   const { parentRenderTree, parentTree, parentSegmentPath, parentParams, parentLoadingData: loading, page } = useContext(LayoutRouterContext);
   const node = parentRenderTree.slots[name];
   if (!node) use(never);
@@ -410,7 +413,7 @@ function LayoutRouter({ parallelRouterKey: name, error, errorStyles, errorScript
   }, keyOf(node.segment));
 }
 
-function LoadingBoundaryProvider({ loading, children }) {
+export function LoadingBoundaryProvider({ loading, children }) {
   const parent = useContext(LayoutRouterContext);
   return parent === null ? children : jsx(LayoutRouterContext.Provider, { value: { ...parent, parentLoadingData: loading }, children });
 }
@@ -422,27 +425,23 @@ const inView = typeof IntersectionObserver === 'function' && new IntersectionObs
   for (const { target, isIntersecting } of entries) if (isIntersecting) prefetch(links.get(target));
 }, { rootMargin: '200px' });
 
-const Links = {
-  IDLE_LINK_STATUS: LINK_IDLE,
-  PENDING_LINK_STATUS: LINK_PENDING,
-  mountLinkInstance(element, href, _router, _stage, enabled, setOptimisticLinkStatus) {
-    if (enabled) {
-      links.set(element, href);
-      if (inView) inView.observe(element);
-    }
-    return { setOptimisticLinkStatus };
-  },
-  mountFormInstance: (element, href) => Links.mountLinkInstance(element, href, null, 0, true, null),
-  unmountPrefetchableInstance(element) {
-    links.delete(element);
-    if (inView) inView.unobserve(element);
-  },
-  unmountLinkForCurrentNavigation(link) { if (pendingLink === link) pendingLink = null; },
-  setLinkForCurrentNavigation: (link) => startTransition(() => markLink(link)),
-  onNavigationIntent: (element) => links.has(element) && prefetch(links.get(element)),
-  onLinkVisibilityChanged() {},
-  pingVisibleLinks() {},
-};
+export function mountLinkInstance(element, href, _router, _stage, enabled, setOptimisticLinkStatus) {
+  if (enabled) {
+    links.set(element, href);
+    if (inView) inView.observe(element);
+  }
+  return { setOptimisticLinkStatus };
+}
+export const mountFormInstance = (element, href) => mountLinkInstance(element, href, null, 0, true, null);
+export function unmountPrefetchableInstance(element) {
+  links.delete(element);
+  if (inView) inView.unobserve(element);
+}
+export function unmountLinkForCurrentNavigation(link) { if (pendingLink === link) pendingLink = null; }
+export const setLinkForCurrentNavigation = (link) => startTransition(() => markLink(link));
+export const onNavigationIntent = (element) => links.has(element) && prefetch(links.get(element));
+export function onLinkVisibilityChanged() {}
+export function pingVisibleLinks() {}
 
 // ---- Start -----------------------------------------------------------------
 
@@ -464,7 +463,7 @@ function inlineData() {
   return decode(stream);
 }
 
-async function hydrate(modules) {
+export async function hydrate(modules) {
   instrumentation = modules ?? [];
   const root = await inlineData();
   build = root.b;
@@ -478,4 +477,5 @@ async function hydrate(modules) {
   else startTransition(() => { hydrateRoot(document, app, options); });
 }
 
-module.exports = { callServer, hydrate, navigate, router, prefetch, refresh, LayoutRouter, LoadingBoundaryProvider, Links };
+export const { push, replace } = router;
+export default LayoutRouter;

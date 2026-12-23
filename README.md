@@ -13,12 +13,12 @@ JavaScript an average page downloads, gzipped, on production builds of four site
 
 | Site | React and Next | Rex | Less |
 | --- | --- | --- | --- |
-| [Next.js blog starter](https://github.com/vercel/next.js/tree/canary/examples/blog-starter) | 146 KB | 54 KB | 63% |
-| [StratDeck](https://www.stratdeck.uk), my own site, 138 pages | 191 KB | 101 KB | 47% |
-| [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard), 38 pages | 358 KB | 262 KB | 27% |
-| [Magic UI portfolio](https://github.com/magicuidesign/portfolio), 9 pages | 360 KB | 274 KB | 24% |
+| [Next.js blog starter](https://github.com/vercel/next.js/tree/canary/examples/blog-starter) | 146 KB | 47 KB | 68% |
+| [StratDeck](https://www.stratdeck.uk), my own site, 138 pages | 191 KB | 93 KB | 51% |
+| [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard), 38 pages | 358 KB | 255 KB | 29% |
+| [Magic UI portfolio](https://github.com/magicuidesign/portfolio), 9 pages | 360 KB | 263 KB | 27% |
 
-Rex saves about 90 KB a page, so the lighter the site, the bigger the share. The three open-source sites were moved to
+Rex saves about 100 KB a page, so the lighter the site, the bigger the share. The three open-source sites were moved to
 Next 16.5.2 first.
 
 How soon a tap works, averaged over six StratDeck pages, five runs each, over HTTP/2:
@@ -31,9 +31,8 @@ How soon a tap works, averaged over six StratDeck pages, five runs each, over HT
 | 4G, repeat visit | 283 ms | 270 ms | 5% |
 
 Pages don't *appear* any sooner, because the server already draws them. All of this was measured on one Mac with the
-processor and network slowed down, not on real phones. The load times were measured before
-form actions and loading screens were added, which cost 1.5 KB a page.
-StratDeck's live site still runs React.
+processor and network slowed down, not on real phones. The load times were measured on
+an earlier version that was about 6 KB bigger. StratDeck's live site still runs React.
 
 ## Try it
 
@@ -58,6 +57,8 @@ Installing packages can undo it, so run it again afterwards.
   It's 15.3 KB gzipped, where the `react-dom` file it replaces is 73.3 KB.
 - **The router** is new. Next's fetches a page in segments and predicts routes. This one fetches the page whole, from the
   file Next already built, and keeps the layouts two pages share.
+- **The rest of Next** that every page loads is about 70 small files. Rex packs what it needs of them into one, and leaves
+  the crash screen and the code for sending server actions until they're needed.
 
 ## What works
 
@@ -78,7 +79,7 @@ the real React.
 
 ## How it's checked
 
-`test/features.mjs` runs 45 checks of Next's features with React and with Rex, in Chromium and WebKit. All but the view
+`test/features.mjs` runs 46 checks of Next's features with React and with Rex, in Chromium and WebKit. All but the view
 transition animation match.
 
 `test/compare.mjs` opens a site's pages in both versions, presses the controls, follows links, goes back, and lists every
