@@ -1,4 +1,4 @@
-// Runs each of Next's features on the same site with React and with Rex. Both must do the same.
+// Runs each of Next's features on the same site with React and with Raptor. Both must do the same.
 import { expect, test } from '@playwright/test';
 import { ORIGINS } from './sites.mjs';
 
@@ -61,13 +61,13 @@ const TRIES = {
  'leaving while the next page\'s code loads': ['/', async (p) => { const own = await (await p.request.get(p.url())).text(); await p.route(/\/_next\/static\/chunks\/.*\.js/, async (r) => { if (!own.includes(new URL(r.request().url()).pathname)) await new Promise((q) => setTimeout(q, 1000)); await r.continue().catch(() => {}); }); await p.reload(); await p.waitForTimeout(300); await p.click('#to-search'); await p.waitForTimeout(200); await p.click('#to-b'); await p.waitForSelector('h1:text("B")'); await p.waitForTimeout(1300); return `${await p.locator('h1').allTextContents()} ${new URL(p.url()).pathname}`; }],
 };
 
-// What Rex doesn't do. A test here must fail, so it tells us when it starts to work.
+// What Raptor doesn't do. A test here must fail, so it tells us when it starts to work.
 const MISSING = ['View transitions'];
 
 for (const [name, [address, act, waitUntil = 'load', options]] of Object.entries(TRIES)) {
   test(name, async ({ browser }) => {
     test.fail(MISSING.includes(name));
-    const [react, rex] = await Promise.all(ORIGINS.map(async (origin) => {
+    const [react, raptor] = await Promise.all(ORIGINS.map(async (origin) => {
       const context = await browser.newContext(options);
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
@@ -79,7 +79,7 @@ for (const [name, [address, act, waitUntil = 'load', options]] of Object.entries
       await context.close();
       return { result, errors };
     }));
-    expect(rex.result, 'Rex does what React does').toBe(react.result);
-    expect(rex.errors.length, `errors in Rex: ${rex.errors.join('; ')}`).toBeLessThanOrEqual(react.errors.length);
+    expect(raptor.result, 'Raptor does what React does').toBe(react.result);
+    expect(raptor.errors.length, `errors in Raptor: ${raptor.errors.join('; ')}`).toBeLessThanOrEqual(react.errors.length);
   });
 }

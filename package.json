@@ -1,10 +1,17 @@
 {
-  "name": "rex-next",
+  "name": "@big-shared/raptor",
   "version": "0.1.0",
   "description": "A smaller React and router for the browser half of a Next.js site",
+  "keywords": [
+    "nextjs",
+    "react",
+    "preact",
+    "performance",
+    "bundle-size"
+  ],
   "type": "module",
   "bin": {
-    "rex-next": "bin/rex.mjs"
+    "raptor": "bin/raptor.mjs"
   },
   "files": [
     "bin",
@@ -12,6 +19,9 @@
     "LICENSE",
     "LICENSE-preact"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "test": "node test/sites.mjs && playwright test",
     "compare": "node test/compare.mjs"
@@ -27,7 +37,9 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LewisBroadhurst/rex.git"
+    "url": "git+https://github.com/LewisBroadhurst/raptor.git"
   },
+  "homepage": "https://github.com/LewisBroadhurst/raptor#readme",
+  "bugs": "https://github.com/LewisBroadhurst/raptor/issues",
   "license": "MIT"
 }

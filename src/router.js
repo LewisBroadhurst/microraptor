@@ -5,7 +5,7 @@
 // at routes it hasn't seen. This asks for a page whole: the file Next already
 // built for it. Layouts shared with the page on screen keep their state.
 //
-// bin/rex.mjs packs it with the parts of Next it uses, as next/dist/client/rex-next.js.
+// bin/raptor.mjs packs it with the parts of Next it uses, as next/dist/client/raptor.js.
 // The imports are from next/dist/esm/client. What other files take from Next's
 // router (links, navigator, layout-router, sequential-call-server) is exported here.
 // Another root layout is loaded as a new document, as in Next.
@@ -327,8 +327,8 @@ function travel(state) {
   if (!state) return;
   if (!state.__NA) return location.reload();
   announce(location.href, 'traverse');
-  const kept = visited.get(state.__rex);
-  if (!kept || kept.isShell) return open(new URL(location.href), { write: 'replace', id: state.__rex ?? `${started}-${++ids}` });
+  const kept = visited.get(state.__raptor);
+  if (!kept || kept.isShell) return open(new URL(location.href), { write: 'replace', id: state.__raptor ?? `${started}-${++ids}` });
   turn++;
   waiting = false;
   page = { ...kept, href: hrefOf(location), write: null, scroll: false };
@@ -341,8 +341,8 @@ function watchHistory() {
     const real = history[name].bind(history);
     history[name] = (data, unused, url) => {
       if (data?.__NA || data?._N) return real(data, unused, url);
-      const { __NA = true, __rex = page.id } = history.state ?? {};
-      real({ ...data, __NA, __rex }, unused, url);
+      const { __NA = true, __raptor = page.id } = history.state ?? {};
+      real({ ...data, __NA, __raptor }, unused, url);
       if (!url || waiting) return;
       page = { ...page, href: hrefOf(location), write: null, scroll: false };
       startTransition(() => show(page));
@@ -370,7 +370,7 @@ function Address({ page }) {
     page.isShown = true;
     page.onShow?.();
     if (!page.write) return;
-    const state = { ...(page.write === 'first' ? history.state : null), __NA: true, __rex: page.id };
+    const state = { ...(page.write === 'first' ? history.state : null), __NA: true, __raptor: page.id };
     const push = page.write === 'push' && hrefOf(location) !== page.href;
     page.write = null;
     history[push ? 'pushState' : 'replaceState'](state, '', page.href);
