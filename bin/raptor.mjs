@@ -5,14 +5,17 @@
 //   raptor --restore     put React and Next's router back
 //   raptor --next-router install the library, keep Next's router
 //   raptor --debug       readable names
-//   raptor --force       try it on another version of Next
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 
-const TESTED = '16.5.2';
+const TESTED = ['16.5.0', '16.5.1', '16.5.2', '16.5.3'];
+// The same in every version above: the files of Next that Raptor stands in for.
+const KNOWN = '9bd61eafb1636485';
 const flag = (name) => process.argv.includes(`--${name}`);
 const fail = (text) => { console.error(text); process.exit(1); };
 
@@ -26,15 +29,16 @@ try {
 const manifest = path.join(next, 'package.json');
 const { imports: _, ...pkg } = JSON.parse(readFileSync(manifest, 'utf8'));
 const restore = flag('restore');
-if (pkg.version !== TESTED && !restore && !flag('force')) {
-  fail(`Raptor works with Next ${TESTED}, and this site has ${pkg.version}. To try it anyway, add --force.`);
-}
 
 const compiled = path.join(next, 'dist/compiled');
 const client = path.join(next, 'dist/client');
 // Package managers may share files between sites, so replace a file, never write into it.
 const put = (target, text) => { rmSync(target, { force: true }); writeFileSync(target, text); };
-const keep = (target, original) => { if (!existsSync(original)) copyFileSync(target, original); return readFileSync(original, 'utf8'); };
+// Every file Raptor puts in Next's place names it. The ones it replaces don't.
+const isNexts = (target) => existsSync(target) && !readFileSync(target, 'utf8').includes('raptor');
+const kept = (target) => target.replace(/\.js$/, '.next.js');
+/** Next's own text of a file, which stays beside it. A copy left from an older Next is replaced. */
+const keep = (target) => { if (isNexts(target)) copyFileSync(target, kept(target)); return readFileSync(kept(target), 'utf8'); };
 
 const LIBRARY = {
   'react/index.js': ['./raptor.js', 'React'],
@@ -64,6 +68,38 @@ const PACKED = [
   'shared/lib/server-inserted-html.shared-runtime',
 ];
 
+const READERS = ['turbopack', 'webpack'].map((bundler) => `compiled/react-server-dom-${bundler}/cjs/react-server-dom-${bundler}-client.browser.production`);
+
+/** One hash for all of Next's own files, also when Raptor is in already. */
+function fingerprint() {
+  const hash = createHash('sha256');
+  for (const file of [...[...ROUTER, ...PACKED].map((f) => `esm/${f}`), ...READERS, 'client/app-index']) {
+    const target = path.join(next, 'dist', `${file}.js`);
+    const original = isNexts(target) ? target : kept(target);
+    hash.update(`${file}\n`).update(existsSync(original) ? readFileSync(original) : 'missing');
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+const [major, minor] = pkg.version.split('.').map(Number);
+if (!restore && (major < 16 || (major === 16 && minor < 5))) {
+  fail(`Raptor needs Next 16.5 or newer, and this site has ${pkg.version}.`);
+}
+/** Whether the site turns Cache Components on, as Next itself reads the config. In a process of its own: a config can start things. */
+function usesCacheComponents() {
+  const read = `
+    const { default: load } = require(${JSON.stringify(path.join(next, 'dist/server/config.js'))});
+    load('phase-production-build', process.cwd()).then((config) => process.exit(config.cacheComponents ? 42 : 0), () => process.exit(0));`;
+  return spawnSync(process.execPath, ['-e', read], { stdio: 'ignore', timeout: 20_000, env: { ...process.env, NODE_ENV: 'production' } }).status === 42;
+}
+if (!restore && usesCacheComponents()) {
+  fail("Raptor doesn't support Cache Components yet, and this site turns them on (cacheComponents in the Next config). Nothing was changed.");
+}
+if (!restore && !TESTED.includes(pkg.version)) {
+  console.log(fingerprint() === KNOWN
+    ? `Raptor hasn't been tested with Next ${pkg.version}, but the files it replaces are the same as in ${TESTED.at(-1)}.`
+    : `Next ${pkg.version} changed files that Raptor replaces, and this Raptor hasn't been tested with it. Check your site before you put it live.`);
+}
+
 const { outputFiles } = await build({
   entryPoints: [path.join(src, 'react.js')],
   bundle: true, write: false, format: 'cjs', target: 'es2022',
@@ -80,8 +116,8 @@ const choose = (raptor, original) => `module.exports = process.env.NODE_ENV === 
 
 for (const [file, [from, name]] of Object.entries(LIBRARY)) {
   const target = path.join(compiled, file);
-  const original = target.replace(/\.js$/, '.next.js');
-  const text = keep(target, original);
+  const original = kept(target);
+  const text = keep(target);
   put(target, restore ? text : `'use strict';\n${choose(`require('${from}').${name}`, `./${path.basename(original)}`)}\n`);
 }
 put(path.join(compiled, 'react/raptor.js'), code);
@@ -89,6 +125,8 @@ put(path.join(compiled, 'react/raptor.js'), code);
 const router = !restore && !flag('next-router');
 const dist = path.join(next, 'dist');
 const imports = {};
+// First, so the router is made from this Next's files.
+for (const file of [...ROUTER, ...PACKED]) for (const dir of ['', 'esm/']) keep(path.join(dist, dir, `${file}.js`));
 if (router) {
   const esm = path.join(dist, 'esm');
   const ours = path.join(src, 'router.js');
@@ -140,7 +178,7 @@ if (router) {
 for (const bundler of ['turbopack', 'webpack']) {
   const folder = path.join(compiled, `react-server-dom-${bundler}`);
   const target = path.join(folder, 'client.browser.js');
-  const text = keep(target, path.join(folder, 'client.browser.next.js'));
+  const text = keep(target);
   put(target, router ? `'use strict';\n${choose(`require('./raptor-client.js')`, './client.browser.next.js')}\n` : text);
   if (!router) continue;
   const known = /knownServerReferences = new WeakMap\(\)/;
@@ -176,7 +214,7 @@ export function loadReply() {
 }
 
 const index = path.join(client, 'app-index.js');
-const indexText = keep(index, index.replace(/\.js$/, '.next.js'));
+const indexText = keep(index);
 put(index, router ? `'use strict';\n${choose(`require('./raptor')[0]`, './app-index.next.js')}\n` : indexText);
 // Next ships its client twice, as CommonJS and as ES modules, and uses both.
 // The package's import map gives the browser Raptor and the server the original.
@@ -184,7 +222,7 @@ for (const [i, file] of [...ROUTER, ...PACKED].entries()) {
   const part = Math.max(0, i - ROUTER.length + 1);
   for (const dir of ['', 'esm/']) {
     const target = path.join(dist, dir, `${file}.js`);
-    const text = keep(target, target.replace(/\.js$/, '.next.js'));
+    const text = keep(target);
     const start = /^['"]use client['"]/.test(text) ? `'use client';\n'use strict';\n` : `'use strict';\n`;
     const name = `#raptor/${dir}${file}`;
     const own = `./dist/${dir}${file}.next.js`;
@@ -199,6 +237,21 @@ for (const [i, file] of [...ROUTER, ...PACKED].entries()) {
   }
 }
 put(manifest, `${JSON.stringify(router ? { ...pkg, imports } : pkg, null, 2)}\n`);
+
+if (restore) {
+  const replaced = [
+    ...Object.keys(LIBRARY).map((file) => `compiled/${file}`),
+    ...['turbopack', 'webpack'].map((bundler) => `compiled/react-server-dom-${bundler}/client.browser.js`),
+    'client/app-index.js',
+    ...[...ROUTER, ...PACKED].flatMap((file) => [`${file}.js`, `esm/${file}.js`]),
+  ].map((file) => kept(path.join(dist, file)));
+  const added = [
+    'compiled/react/raptor.js', 'client/raptor.js',
+    ...['turbopack', 'webpack'].flatMap((bundler) => ['client', 'reply'].map((half) => `compiled/react-server-dom-${bundler}/raptor-${half}.js`)),
+    ...[...ROUTER, ...PACKED].map((file) => `${file}.raptor.js`),
+  ].map((file) => path.join(dist, file));
+  for (const file of [...replaced, ...added]) rmSync(file, { force: true });
+}
 
 console.log(restore ? "React and Next's router are back. Build your site again."
   : `Raptor is in: ${(gzipSync(code, { level: 9 }).length / 1000).toFixed(1)} KB gzipped. Build your site as usual.`);

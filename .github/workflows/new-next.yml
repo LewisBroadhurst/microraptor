@@ -1,0 +1,26 @@
+# Tells us when a new Next breaks Raptor: the newest release, and the preview of the next one.
+name: New versions of Next
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '40 4 * * 1'
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: next@${{ matrix.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [latest, canary]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium webkit
+      - run: echo "NEXT_VERSION=$(npm view next@${{ matrix.tag }} version)" | tee -a "$GITHUB_ENV"
+      - run: npm test

@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { NEXT, RAPTOR, run } from './sites.mjs';
+import { NEXT, NEXT_VERSION, RAPTOR, run } from './sites.mjs';
 
 const SITES = {
   blog: { repo: 'vercel/next.js', commit: 'c68d18c507a278079581f54b13b2c98c79dc8374', folder: 'examples/blog-starter' },
@@ -16,7 +16,7 @@ const name = process.argv[2];
 const site = SITES[name];
 if (!site) throw new Error(`Name one of: ${Object.keys(SITES).join(', ')}`);
 
-const work = path.join(realpathSync(os.tmpdir()), 'raptor-outside');
+const work = path.join(realpathSync(os.tmpdir()), 'raptor-outside', NEXT_VERSION);
 const [react, raptor] = ['react', 'raptor'].map((kind) => path.join(work, `${name}-${kind}`));
 mkdirSync(work, { recursive: true });
 if (!existsSync(path.join(react, 'node_modules/next'))) {
@@ -29,7 +29,7 @@ if (!existsSync(path.join(react, 'node_modules/next'))) {
   rmSync(clone, { recursive: true, force: true });
   const file = path.join(react, 'package.json');
   const pkg = JSON.parse(readFileSync(file, 'utf8'));
-  Object.assign(pkg.dependencies, { next: '16.5.2' }, site.add);
+  Object.assign(pkg.dependencies, { next: NEXT_VERSION }, site.add);
   writeFileSync(file, `${JSON.stringify(pkg, null, 2)}\n`);
   // It's someone else's code: no install scripts.
   run(react, 'npm', 'install', '--no-audit', '--no-fund', '--legacy-peer-deps', '--ignore-scripts');
@@ -39,7 +39,7 @@ rmSync(raptor, { recursive: true, force: true });
 cpSync(react, raptor, { recursive: true, filter: (file) => file !== path.join(react, '.next') });
 run(raptor, 'node', RAPTOR);
 run(raptor, 'node', NEXT, 'build');
-const { status } = spawnSync('node', [path.join(import.meta.dirname, 'compare.mjs'), work, name, '4720'], {
+const { status } = spawnSync('node', [path.join(import.meta.dirname, 'compare.mjs'), work, name, process.env.PORT ?? '4720'], {
   stdio: 'inherit', env: { PRESSES: '6', LINKS: '2', WAIT: '1800', ...process.env, STRICT: '1' },
 });
 process.exit(status ?? 1);
