@@ -2,7 +2,8 @@
 // presses every control and follows links in both, and lists what differs.
 //   node test/compare.mjs <folder> <name> <port> [pages]
 //   PRESSES=10 LINKS=3 per page, SHARD=0/3 a third of the pages, WAIT=1300 ms before looking, ONLY=/a,/b
-import { spawn } from 'node:child_process'; import { readFileSync, readdirSync, statSync } from 'node:fs'; import { gzipSync } from 'node:zlib'; import path from 'node:path'; import { chromium } from 'playwright';
+//   STRICT=1 fails on a crash, an error, or a press that fails or goes elsewhere. Counts and words can differ by themselves.
+import { spawn } from 'node:child_process'; import { readFileSync, readdirSync, statSync } from 'node:fs'; import { gzipSync } from 'node:zlib'; import path from 'node:path'; import { chromium } from '@playwright/test';
 const [, , dir, name, port0, most = '60'] = process.argv; const kinds = ['react', 'rex'];
 const at = Object.fromEntries(kinds.map((k, i) => [k, { web: path.resolve(dir, `${name}-${k}`), port: +port0 + i }]));
 const servers = kinds.map((k) => spawn('node', ['node_modules/next/dist/bin/next', 'start', '--port', String(at[k].port)], { cwd: at[k].web, stdio: 'ignore' }));
@@ -40,4 +41,7 @@ const note = (key, where) => { (seen[key] ??= []).push(where); };
 for (const r of routes) { const x = got.react[r], y = got.rex[r]; sum.react += x.js ?? 0; sum.rex += y.js ?? 0; const w = why(x, y); if (x.crash || y.crash) w.push(`crash: ${x.crash} -> ${y.crash}`); if (y.loadErrs > x.loadErrs) w.push(`errors: ${y.errs[0].slice(0, 260)}`); if (w.length) note(`LOAD ${w.join(' | ')}`, r); else same++;
   for (const b of y.acts ?? []) { const a = x.acts?.find((q) => q.i === b.i && q.label === b.label); if (!a) continue; acts++; const v = why(a.state, b.state); if (b.errs.length > a.errs.length) v.push(`errors: ${b.errs[0].slice(0, 260)}`); if (v.length) { bad++; note(`PRESS ${b.label} ${v.join(' | ')}`, r); } } }
 console.log(`${name}: ${routes.length} pages, ${same} load the same; ${acts} controls and links pressed, ${bad} behave differently; JavaScript per page ${(sum.react / routes.length / 1000).toFixed(0)} -> ${(sum.rex / routes.length / 1000).toFixed(0)} KB gzipped (${(100 - (100 * sum.rex) / sum.react).toFixed(0)}% less); React's own errors on ${routes.filter((r) => got.react[r].errs.length).length} pages, Rex ${routes.filter((r) => got.rex[r].errs.length).length}`);
-Object.entries(seen).sort((a, b) => b[1].length - a[1].length).slice(0, 25).forEach(([k, v]) => console.log(`  ${v.length}x ${k.slice(0, 620)}\n      ${v.slice(0, 3).join(' ')}`)); process.exit(0);
+Object.entries(seen).sort((a, b) => b[1].length - a[1].length).slice(0, 25).forEach(([k, v]) => console.log(`  ${v.length}x ${k.slice(0, 620)}\n      ${v.slice(0, 3).join(' ')}`));
+const broken = Object.keys(seen).filter((key) => /(^LOAD |^PRESS .* |\| )(crash|errors|failed|path|title|docs): /.test(key));
+if (process.env.STRICT && (broken.length || !acts)) { console.log(`Broken: ${broken.length || 'nothing was pressed'}`); process.exit(1); }
+process.exit(0);

@@ -1,0 +1,27 @@
+name: Other people's sites
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 4 * * 1'
+  push:
+    branches: [main]
+    paths: [bin/**, src/**, test/outside.mjs, test/compare.mjs]
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: ${{ matrix.site }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        site: [blog, portfolio, dashboard]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: node test/outside.mjs ${{ matrix.site }}

@@ -1,41 +1,15 @@
-// Runs each of Next's features with React and with Rex, and lists what differs.
-//   node test/features.mjs [chromium|webkit|firefox]
-// It works in copies of test/features, in a temporary folder.
-import { spawn, spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import * as playwright from 'playwright';
+// Runs each of Next's features on the same site with React and with Rex. Both must do the same.
+import { expect, test } from '@playwright/test';
+import { ORIGINS } from './sites.mjs';
 
-const engine = process.argv[2] ?? 'chromium';
-const here = import.meta.dirname;
-const work = path.join(os.tmpdir(), 'rex-features');
-const NEXT = 'node_modules/next/dist/bin/next';
-const run = (cwd, command, ...args) => {
-  const { status, stdout, stderr } = spawnSync(command, args, { cwd, encoding: 'utf8' });
-  if (status) { console.error(`${stdout}\n${stderr}`); process.exit(1); }
-};
-
-// ---- Build both ------------------------------------------------------------
-
-for (const kind of ['react', 'rex']) {
-  const site = path.join(work, kind);
-  mkdirSync(site, { recursive: true });
-  cpSync(path.join(here, 'features'), site, { recursive: true });
-  if (!existsSync(path.join(site, 'node_modules'))) run(site, 'npm', 'install', '--no-audit', '--no-fund');
-  if (kind === 'rex') run(site, 'node', path.join(here, '../bin/rex.mjs'));
-  run(site, 'node', NEXT, 'build');
-}
-
-// ---- What to try -----------------------------------------------------------
-
-// name: [address, what to do, what to wait for first, browser options]
+// name: [address, what to do and report, when to start, browser options]
 const TRIES = {
  'Links and layouts keep their state': ['/', async (p) => { await p.click('#layout-count'); await p.click('#to-a'); await p.waitForSelector('h1:text("A")'); return p.textContent('#layout-count'); }],
  'Page titles (metadata)': ['/', async (p) => { await p.click('#to-b'); await p.waitForSelector('h1:text("B")'); await p.waitForTimeout(200); return p.title(); }],
  'loading.js on a slow page': ['/', async (p) => { await p.click('#to-slow'); await p.waitForSelector('#loading', { timeout: 900 }); await p.waitForSelector('h1:text("Slow")'); return 'shown'; }],
  'Streaming with Suspense, first load': ['/stream', async (p) => { await p.waitForSelector('#wait'); await p.waitForTimeout(500); await p.click('#early-count'); const early = await p.textContent('#early-count'); const still = await p.isVisible('#wait'); await p.waitForSelector('#late'); await p.waitForTimeout(400); await p.click('#late-count'); return `${early} ${still} ${await p.textContent('#late-count')}`; }, 'commit'],
- 'Streaming with Suspense, after a link': ['/', async (p) => { await p.click('#to-stream'); await p.waitForSelector('#wait', { timeout: 1200 }); await p.waitForSelector('#late'); await p.click('#late-count'); return p.textContent('#late-count'); }],
+ // Safari can hold back the first part until the rest is here (see the README).
+ 'Streaming with Suspense, after a link': ['/', async (p) => { await p.click('#to-stream'); if (p.context().browser().browserType().name() !== 'webkit') await p.waitForSelector('#wait', { timeout: 1200 }); await p.waitForSelector('#late'); await p.click('#late-count'); return p.textContent('#late-count'); }],
  'Dynamic and catch-all routes': ['/', async (p) => { await p.click('#to-posts-1-x-y'); await p.waitForSelector('h1:text("Rest")'); return p.textContent('#where'); }],
  'useSearchParams and router.push': ['/search', async (p) => { await p.click('#push'); await p.waitForSelector('h1:text("dog")'); return p.textContent('#q'); }],
  'history.pushState (shallow)': ['/search', async (p) => { await p.click('#shallow'); await p.waitForTimeout(300); return p.textContent('#tab'); }],
@@ -75,54 +49,36 @@ const TRIES = {
  'no JavaScript': ['/hard', async (p) => { await p.click('#bump'); await p.waitForTimeout(700); return p.textContent('#n'); }, 'load', { javaScriptEnabled: false }],
  'modal: open, back, open, reload': ['/photos', async (p) => { const at = async () => `${await p.locator('#in-modal').count()}${await p.locator('h1').first().textContent()}`; const o = []; await p.click('#photo'); await p.waitForTimeout(500); o.push(await at()); await p.goBack(); await p.waitForTimeout(400); o.push(await at()); await p.goForward(); await p.waitForTimeout(400); o.push(await at()); await p.reload(); await p.waitForTimeout(500); o.push(await at()); return o.join(' > '); }],
  'loading screen timing': ['/', async (p) => { await p.evaluate(() => { window.__seen = []; new MutationObserver(() => { const t = document.querySelector('#loading') ? 'loading' : document.querySelector('h1')?.textContent; if (window.__seen.at(-1) !== t) window.__seen.push(t); }).observe(document.body, { childList: true, subtree: true }); }); await p.click('#to-slow'); await p.waitForSelector('h1:text("Slow")'); return p.evaluate(() => window.__seen.join(' > ')); }],
+ 'loading screen of a page already on its way': ['/', async (p) => { const seen = []; for (let i = 0; i < 6; i++) { await p.goto(new URL('/', p.url()).href); await p.waitForTimeout(500); await p.click('#to-slow'); await p.waitForTimeout(350); seen.push(await p.locator('#loading').count()); await p.waitForSelector('h1:text("Slow")'); } return seen.join(''); }],
+ 'Back and Forward from a loading screen': ['/', async (p) => { const o = []; await p.click('#to-a'); await p.waitForSelector('h1:text("A")'); await p.click('#to-slow'); await p.waitForSelector('#loading'); await p.goBack(); await p.waitForTimeout(300); o.push(await p.textContent('h1')); await p.goForward(); await p.waitForSelector('h1:text("Slow")'); o.push(new URL(p.url()).pathname); await p.goBack(); await p.waitForTimeout(400); o.push(await p.textContent('h1'), new URL(p.url()).pathname); return o.join(' '); }],
+ 'reload, Back, Forward': ['/', async (p) => { const o = []; const at = async () => { await p.waitForTimeout(500); o.push(`${await p.textContent('h1')}${new URL(p.url()).pathname}`); }; await p.click('#to-a'); await at(); await p.click('#to-b'); await at(); await p.reload(); await at(); await p.goBack(); await at(); await p.goForward(); await at(); await p.goBack(); await at(); await p.goBack(); await at(); return o.join(' '); }],
  'a crash nothing catches': ['/crash', async (p) => { await p.click('#break'); await p.waitForSelector('text=load'); await p.waitForTimeout(400); return (await p.locator('body').innerText()).replace(/\s+/g, ' ') + ' ' + await p.locator('button').count(); }],
  'the page you leave a loading screen for': ['/', async (p) => { await p.click('#to-slow'); await p.waitForTimeout(150); await p.click('#to-a'); await p.waitForTimeout(1600); return `${await p.textContent('h1')} ${await p.locator('h1').count()} ${new URL(p.url()).pathname}`; }],
+ // Safari can hold back the end of a page's data until more comes. This always does.
+ 'loading screen when the data is held back': ['/', async (p) => { await p.route(/\/slow\?/, async (r) => (r.request().headers()['next-router-prefetch'] || r.request().headers()['next-router-segment-prefetch'] ? r.continue() : r.fulfill({ response: await r.fetch() }))); await p.reload(); await p.waitForTimeout(300); await p.click('#layout-count'); await p.click('#to-slow'); await p.waitForSelector('#loading', { timeout: 900 }); const at = new URL(p.url()).pathname; await p.waitForSelector('h1:text("Slow")'); return `${at} ${await p.locator('#loading').count()} ${await p.locator('h1').count()} ${await p.textContent('#layout-count')}`; }],
+ 'loading screen when the end of the data is held back': ['/', async (p) => { await p.addInitScript(() => { const real = window.fetch; window.fetch = async (...a) => { const r = await real(...a); if (!/\/slow\?/.test(r.url)) return r; const held = []; let size = 0; const body = r.body.pipeThrough(new TransformStream({ transform(x, c) { size += x.length; if (size > 5100) held.push(x); else c.enqueue(x); }, flush(c) { held.forEach((x) => c.enqueue(x)); } })); return Object.defineProperty(new Response(body, r), 'url', { value: r.url }); }; }); await p.reload(); await p.waitForTimeout(500); await p.click('#to-slow'); await p.waitForSelector('#loading', { timeout: 600 }); await p.waitForSelector('h1:text("Slow")'); return `${await p.locator('#loading').count()} ${await p.locator('h1').count()} ${await p.title()}`; }],
+ 'leaving while the next page\'s code loads': ['/', async (p) => { const own = await (await p.request.get(p.url())).text(); await p.route(/\/_next\/static\/chunks\/.*\.js/, async (r) => { if (!own.includes(new URL(r.request().url()).pathname)) await new Promise((q) => setTimeout(q, 1000)); await r.continue().catch(() => {}); }); await p.reload(); await p.waitForTimeout(300); await p.click('#to-search'); await p.waitForTimeout(200); await p.click('#to-b'); await p.waitForSelector('h1:text("B")'); await p.waitForTimeout(1300); return `${await p.locator('h1').allTextContents()} ${new URL(p.url()).pathname}`; }],
 };
 
-// ---- Try them --------------------------------------------------------------
+// What Rex doesn't do. A test here must fail, so it tells us when it starts to work.
+const MISSING = ['View transitions'];
 
-const servers = [];
-process.on('exit', () => servers.forEach((server) => server.kill()));
-setTimeout(() => { console.error(`${engine}: stopped, a check never finished`); process.exit(1); }, 120_000).unref();
-const got = {};
-for (const [i, kind] of ['react', 'rex'].entries()) {
-  const origin = `http://localhost:${4700 + i}`;
-  servers.push(spawn('node', [NEXT, 'start', '--port', String(4700 + i)], { cwd: path.join(work, kind), stdio: 'ignore' }));
-  while (!(await fetch(origin).catch(() => null))) await new Promise((r) => setTimeout(r, 200));
-  got[kind] = {};
-  // One browser each: WebKit stops answering after about 78 pages.
-  const browser = await playwright[engine].launch();
-  const todo = Object.entries(TRIES);
-  await Promise.all([1, 2, 3].map(async () => {
-    for (let next; (next = todo.shift()); ) {
-      const [name, [address, act, waitUntil = 'load', options]] = next;
+for (const [name, [address, act, waitUntil = 'load', options]] of Object.entries(TRIES)) {
+  test(name, async ({ browser }) => {
+    test.fail(MISSING.includes(name));
+    const [react, rex] = await Promise.all(ORIGINS.map(async (origin) => {
       const context = await browser.newContext(options);
       const page = await context.newPage();
-      page.setDefaultTimeout(5000);
-      let errors = 0;
-      page.on('pageerror', () => errors++);
-      let result;
-      try {
-        await page.goto(origin + address, { waitUntil });
-        if (waitUntil === 'load') await page.waitForTimeout(500);
-        result = String(await act(page));
-      } catch (error) {
-        result = `FAILED ${error.message.split('\n')[0]}`;
-      }
-      got[kind][name] = { result, errors };
+      page.setDefaultTimeout(8000);
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      await page.goto(origin + address, { waitUntil });
+      if (waitUntil === 'load') await page.waitForTimeout(500);
+      const result = String(await act(page));
       await context.close();
-    }
-  }));
-  await browser.close();
+      return { result, errors };
+    }));
+    expect(rex.result, 'Rex does what React does').toBe(react.result);
+    expect(rex.errors.length, `errors in Rex: ${rex.errors.join('; ')}`).toBeLessThanOrEqual(react.errors.length);
+  });
 }
-
-let same = 0;
-for (const name in TRIES) {
-  const { react, rex } = { react: got.react[name], rex: got.rex[name] };
-  const ok = react.result === rex.result && rex.errors <= react.errors && !react.result.startsWith('FAILED');
-  if (ok) same++;
-  console.log(ok ? `same    ${name}` : `DIFFERS ${name}\n          React: ${react.result} (${react.errors} errors)\n          Rex:   ${rex.result} (${rex.errors} errors)`);
-}
-console.log(`${engine}: ${same} of ${Object.keys(TRIES).length} the same`);
-// Rex doesn't animate view transitions, so one difference is expected.
-process.exit(same >= Object.keys(TRIES).length - 1 ? 0 : 1);
