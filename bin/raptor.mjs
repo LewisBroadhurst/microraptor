@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Puts Microraptor where Next looks for the browser's React and router, inside this
+// Puts Raptor where Next looks for the browser's React and router, inside this
 // site's node_modules. The server keeps its own React.
-//   microraptor               install
-//   microraptor --restore     put React and Next's router back
-//   microraptor --next-router install the library, keep Next's router
-//   microraptor --debug       readable names
-//   microraptor --force       try it on another version of Next
+//   raptor               install
+//   raptor --restore     put React and Next's router back
+//   raptor --next-router install the library, keep Next's router
+//   raptor --debug       readable names
+//   raptor --force       try it on another version of Next
 import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -27,7 +27,7 @@ const manifest = path.join(next, 'package.json');
 const { imports: _, ...pkg } = JSON.parse(readFileSync(manifest, 'utf8'));
 const restore = flag('restore');
 if (pkg.version !== TESTED && !restore && !flag('force')) {
-  fail(`Microraptor works with Next ${TESTED}, and this site has ${pkg.version}. To try it anyway, add --force.`);
+  fail(`Raptor works with Next ${TESTED}, and this site has ${pkg.version}. To try it anyway, add --force.`);
 }
 
 const compiled = path.join(next, 'dist/compiled');
@@ -37,13 +37,13 @@ const put = (target, text) => { rmSync(target, { force: true }); writeFileSync(t
 const keep = (target, original) => { if (!existsSync(original)) copyFileSync(target, original); return readFileSync(original, 'utf8'); };
 
 const LIBRARY = {
-  'react/index.js': ['./microraptor.js', 'React'],
-  'react/jsx-runtime.js': ['./microraptor.js', 'JSX'],
-  'react/compiler-runtime.js': ['./microraptor.js', 'Compiler'],
-  'react-dom/index.js': ['../react/microraptor.js', 'ReactDOM'],
-  'react-dom/client.js': ['../react/microraptor.js', 'Client'],
+  'react/index.js': ['./raptor.js', 'React'],
+  'react/jsx-runtime.js': ['./raptor.js', 'JSX'],
+  'react/compiler-runtime.js': ['./raptor.js', 'Compiler'],
+  'react-dom/index.js': ['../react/raptor.js', 'ReactDOM'],
+  'react-dom/client.js': ['../react/raptor.js', 'Client'],
 };
-// Next's files that Microraptor's router stands in for.
+// Next's files that Raptor's router stands in for.
 const ROUTER = ['client/sequential-call-server', 'client/components/navigator', 'client/components/links', 'client/components/layout-router'];
 // Next's files that go in the same file as the router. The rest of Next, and the
 // site, take them from there, so there is one of each.
@@ -76,7 +76,7 @@ const { outputFiles } = await build({
 const code = outputFiles[0].text;
 
 // `next dev` keeps React and Next's router, whose warnings and hot reloading it is built on.
-const choose = (microraptor, original) => `module.exports = process.env.NODE_ENV === 'production' ? ${microraptor} : require('${original}');`;
+const choose = (raptor, original) => `module.exports = process.env.NODE_ENV === 'production' ? ${raptor} : require('${original}');`;
 
 for (const [file, [from, name]] of Object.entries(LIBRARY)) {
   const target = path.join(compiled, file);
@@ -84,7 +84,7 @@ for (const [file, [from, name]] of Object.entries(LIBRARY)) {
   const text = keep(target, original);
   put(target, restore ? text : `'use strict';\n${choose(`require('${from}').${name}`, `./${path.basename(original)}`)}\n`);
 }
-put(path.join(compiled, 'react/microraptor.js'), code);
+put(path.join(compiled, 'react/raptor.js'), code);
 
 const router = !restore && !flag('next-router');
 const dist = path.join(next, 'dist');
@@ -94,12 +94,12 @@ if (router) {
   const ours = path.join(src, 'router.js');
   const crash = path.join(src, 'global-error.js');
   const crashFile = path.join(esm, 'client/components/builtin/global-error');
-  // Next's own file, also when Microraptor is in already.
+  // Next's own file, also when Raptor is in already.
   const original = (file) => [`${file}.browser.js`, `${file}.next.js`, `${file}.js`].find((f) => existsSync(f));
   const { outputFiles } = await build({
     stdin: {
       contents: [
-        `import * as router from 'microraptor-router';`,
+        `import * as router from 'raptor-router';`,
         ...PACKED.map((file, i) => `import * as m${i} from ${JSON.stringify(path.join(esm, file))};`),
         `const all = [router, ${PACKED.map((_, i) => `m${i}`).join(', ')}];`,
         `for (const m of all) Object.defineProperty(m, '__esModule', { value: true });`,
@@ -118,7 +118,7 @@ if (router) {
       name: 'next',
       setup(build) {
         build.onResolve({ filter: /.*/ }, ({ path: id, resolveDir, kind }) => {
-          if (id === 'microraptor-router') return { path: ours };
+          if (id === 'raptor-router') return { path: ours };
           if (!/^[./]/.test(id) || kind === 'dynamic-import') return { path: id, external: true };
           const file = path.resolve(resolveDir, id).replace(/\.js$/, '');
           if (ROUTER.includes(path.relative(esm, file))) return { path: ours };
@@ -132,7 +132,7 @@ if (router) {
       },
     }],
   });
-  put(path.join(client, 'microraptor.js'), outputFiles[0].text);
+  put(path.join(client, 'raptor.js'), outputFiles[0].text);
 }
 
 // What reads a page's data. Packing up what a server action is given is about a quarter
@@ -141,12 +141,12 @@ for (const bundler of ['turbopack', 'webpack']) {
   const folder = path.join(compiled, `react-server-dom-${bundler}`);
   const target = path.join(folder, 'client.browser.js');
   const text = keep(target, path.join(folder, 'client.browser.next.js'));
-  put(target, router ? `'use strict';\n${choose(`require('./microraptor-client.js')`, './client.browser.next.js')}\n` : text);
+  put(target, router ? `'use strict';\n${choose(`require('./raptor-client.js')`, './client.browser.next.js')}\n` : text);
   if (!router) continue;
   const known = /knownServerReferences = new WeakMap\(\)/;
   const register = /function registerBoundServerReference\([^)]*\) \{/;
   const source = readFileSync(path.join(folder, `cjs/react-server-dom-${bundler}-client.browser.production.js`), 'utf8');
-  if (!known.test(source) || !register.test(source)) fail("This copy of Next has a page reader Microraptor doesn't know.");
+  if (!known.test(source) || !register.test(source)) fail("This copy of Next has a page reader Raptor doesn't know.");
   const module = source.replace('"use strict";', '')
     .replace(/^var (\w+) = require\("([^"]+)"\);/gm, 'import * as $1 from "$2";')
     .replace(/^exports\.(\w+) = /gm, 'export const $1 = ');
@@ -154,13 +154,13 @@ for (const bundler of ['turbopack', 'webpack']) {
 export const known = knownServerReferences;
 let reply;
 export function loadReply() {
-  return (reply ??= import('./microraptor-reply.js').catch((error) => { reply = null; throw error; }));
+  return (reply ??= import('./raptor-reply.js').catch((error) => { reply = null; throw error; }));
 }`;
   const pack = async (file, names, contents) => {
     const { outputFiles } = await build({
       stdin: { contents: `export { ${names} } from 'whole';`, resolveDir: folder },
       bundle: true, write: false, format: 'cjs', target: 'es2022', legalComments: 'none', minify: !flag('debug'),
-      external: ['react-dom', './microraptor-client.js', './microraptor-reply.js'],
+      external: ['react-dom', './raptor-client.js', './raptor-reply.js'],
       plugins: [{
         name: 'whole',
         setup(build) {
@@ -171,34 +171,34 @@ export function loadReply() {
     });
     put(path.join(folder, file), outputFiles[0].text);
   };
-  await pack('microraptor-client.js', 'createFromFetch, createFromReadableStream, createServerReference, createTemporaryReferenceSet, registerServerReference, known, loadReply', client);
-  await pack('microraptor-reply.js', 'encodeReply', `import { known as shared } from './microraptor-client.js';\n${module.replace(known, 'knownServerReferences = shared')}`);
+  await pack('raptor-client.js', 'createFromFetch, createFromReadableStream, createServerReference, createTemporaryReferenceSet, registerServerReference, known, loadReply', client);
+  await pack('raptor-reply.js', 'encodeReply', `import { known as shared } from './raptor-client.js';\n${module.replace(known, 'knownServerReferences = shared')}`);
 }
 
 const index = path.join(client, 'app-index.js');
 const indexText = keep(index, index.replace(/\.js$/, '.next.js'));
-put(index, router ? `'use strict';\n${choose(`require('./microraptor')[0]`, './app-index.next.js')}\n` : indexText);
+put(index, router ? `'use strict';\n${choose(`require('./raptor')[0]`, './app-index.next.js')}\n` : indexText);
 // Next ships its client twice, as CommonJS and as ES modules, and uses both.
-// The package's import map gives the browser Microraptor and the server the original.
+// The package's import map gives the browser Raptor and the server the original.
 for (const [i, file] of [...ROUTER, ...PACKED].entries()) {
   const part = Math.max(0, i - ROUTER.length + 1);
   for (const dir of ['', 'esm/']) {
     const target = path.join(dist, dir, `${file}.js`);
     const text = keep(target, target.replace(/\.js$/, '.next.js'));
     const start = /^['"]use client['"]/.test(text) ? `'use client';\n'use strict';\n` : `'use strict';\n`;
-    const name = `#microraptor/${dir}${file}`;
+    const name = `#raptor/${dir}${file}`;
     const own = `./dist/${dir}${file}.next.js`;
-    imports[name] = { development: own, browser: `./dist/${file}.microraptor.js`, default: own };
+    imports[name] = { development: own, browser: `./dist/${file}.raptor.js`, default: own };
     put(target, router ? `${start}module.exports = require('${name}');\n` : text);
-    const to = path.relative(path.dirname(path.join(dist, file)), path.join(client, 'microraptor'));
+    const to = path.relative(path.dirname(path.join(dist, file)), path.join(client, 'raptor'));
     // Turbopack copies a small group of shared modules into every file that needs it, and
     // counts comments in the size. Without this, what a site keeps beside its links is sent
     // several times. The comment is gone from what a browser gets.
     const weight = file === 'client/app-dir/link' ? `/* ${'As big as the file it replaces. '.repeat(Math.ceil(text.length / 32))}*/\n` : '';
-    put(path.join(dist, `${file}.microraptor.js`), `${start}${weight}module.exports = require('${to.startsWith('.') ? to : `./${to}`}')[${part}];\n`);
+    put(path.join(dist, `${file}.raptor.js`), `${start}${weight}module.exports = require('${to.startsWith('.') ? to : `./${to}`}')[${part}];\n`);
   }
 }
 put(manifest, `${JSON.stringify(router ? { ...pkg, imports } : pkg, null, 2)}\n`);
 
 console.log(restore ? "React and Next's router are back. Build your site again."
-  : `Microraptor is in: ${(gzipSync(code, { level: 9 }).length / 1000).toFixed(1)} KB gzipped. Build your site as usual.`);
+  : `Raptor is in: ${(gzipSync(code, { level: 9 }).length / 1000).toFixed(1)} KB gzipped. Build your site as usual.`);

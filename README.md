@@ -1,8 +1,8 @@
-<img src="assets/microraptor.svg" alt="" width="120">
+<img src="assets/raptor.svg" alt="" width="120">
 
-# Microraptor
+# Raptor
 
-[![Tests](https://github.com/LewisBroadhurst/microraptor/actions/workflows/test.yml/badge.svg)](https://github.com/LewisBroadhurst/microraptor/actions/workflows/test.yml)
+[![Tests](https://github.com/LewisBroadhurst/raptor/actions/workflows/test.yml/badge.svg)](https://github.com/LewisBroadhurst/raptor/actions/workflows/test.yml)
 
 A smaller React and router for the browser half of a Next.js site. Your code doesn't change, and the server keeps the
 real React.
@@ -14,19 +14,19 @@ on.
 
 JavaScript an average page downloads, gzipped, on production builds of four sites:
 
-| Site | React and Next | Microraptor | Less |
+| Site | React and Next | Raptor | Less |
 | --- | --- | --- | --- |
 | [Next.js blog starter](https://github.com/vercel/next.js/tree/canary/examples/blog-starter) | 146 KB | 47 KB | 68% |
 | [StratDeck](https://www.stratdeck.uk), my own site, 138 pages | 191 KB | 93 KB | 51% |
 | [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard), 38 pages | 358 KB | 255 KB | 29% |
 | [Magic UI portfolio](https://github.com/magicuidesign/portfolio), 9 pages | 360 KB | 263 KB | 27% |
 
-Microraptor saves about 100 KB a page, so the lighter the site, the bigger the share. The three open-source sites were
+Raptor saves about 100 KB a page, so the lighter the site, the bigger the share. The three open-source sites were
 moved to Next 16.5.2 first.
 
 How soon a tap works, averaged over six StratDeck pages, five runs each, over HTTP/2:
 
-| Connection | React and Next | Microraptor | Sooner |
+| Connection | React and Next | Raptor | Sooner |
 | --- | --- | --- | --- |
 | Slow 4G (1.6 Mbps, 150 ms) | 2,038 ms | 1,473 ms | 28% |
 | 4G (9 Mbps, 85 ms) | 754 ms | 583 ms | 23% |
@@ -42,13 +42,13 @@ an earlier version that was about 6 KB bigger. StratDeck's live site still runs 
 In a site on Next 16.5.2 that uses the App Router:
 
 ```bash
-npx microraptor
+npx @big-shared/raptor
 ```
 
 Then build as usual. To go back:
 
 ```bash
-npx microraptor --restore
+npx @big-shared/raptor --restore
 ```
 
 Installing packages can undo it, so run it again afterwards.
@@ -60,7 +60,7 @@ Installing packages can undo it, so run it again afterwards.
   once. It's 15.3 KB gzipped, where the `react-dom` file it replaces is 73.3 KB.
 - **The router** is new. Next's fetches a page in segments and predicts routes. This one fetches the page whole, from
   the file Next already built, and keeps the layouts two pages share.
-- **The rest of Next** that every page loads is about 70 small files. Microraptor packs what it needs of them into one,
+- **The rest of Next** that every page loads is about 70 small files. Raptor packs what it needs of them into one,
   and leaves the crash screen and the code for sending server actions until they're needed.
 
 ## What works
@@ -83,7 +83,7 @@ runs the real React.
 
 ## How it's checked
 
-[Playwright](https://playwright.dev) runs 53 checks of Next's features on the same site with React and with Microraptor,
+[Playwright](https://playwright.dev) runs 53 checks of Next's features on the same site with React and with Raptor,
 in Chromium and WebKit, and expects the same result. All but the view transition animation match. It also checks that
 `--restore` puts Next back, that `next dev` works, and that a page stays under a size limit. This runs on every change.
 
@@ -92,14 +92,14 @@ every difference. Trying it on other people's sites found two bugs that StratDec
 which freezes the elements it stores, and charts losing their colours. Both are fixed. StratDeck's 34 end-to-end tests
 pass too, apart from one that sometimes fails with React as well.
 
-Those three open-source sites are also built and compared in CI, each week and whenever Microraptor's code changes.
+Those three open-source sites are also built and compared in CI, each week and whenever Raptor's code changes.
 
 ```bash
 npm install
 npx playwright install chromium webkit
 npm test                                     # everything on the test site
 node test/outside.mjs blog                   # or portfolio, dashboard
-node test/compare.mjs <folder> <name> 4600   # compares <folder>/<name>-react with <folder>/<name>-microraptor
+node test/compare.mjs <folder> <name> 4600   # compares <folder>/<name>-react with <folder>/<name>-raptor
 ```
 
 ## How it was made
@@ -109,5 +109,5 @@ the trade-offs and when it wasn't good enough. Claude wrote most of the code.
 
 ## Licence
 
-MIT. The library is based on Preact, copyright Jason Miller, also MIT: see `LICENSE-preact`. Microraptor isn't
+MIT. The library is based on Preact, copyright Jason Miller, also MIT: see `LICENSE-preact`. Raptor isn't
 affiliated with Meta, Vercel or the Preact team.

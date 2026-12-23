@@ -1,5 +1,5 @@
 {
-  "name": "microraptor-features",
+  "name": "raptor-features",
   "private": true,
   "dependencies": {
     "next": "16.5.2",
