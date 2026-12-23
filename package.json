@@ -1,0 +1,32 @@
+{
+  "name": "rex-next",
+  "version": "0.1.0",
+  "description": "A smaller React and router for the browser half of a Next.js site",
+  "type": "module",
+  "bin": {
+    "rex-next": "bin/rex.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "LICENSE",
+    "LICENSE-preact"
+  ],
+  "scripts": {
+    "compare": "node test/compare.mjs"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.62.0"
+  },
+  "engines": {
+    "node": ">=20.11"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LewisBroadhurst/rex.git"
+  },
+  "license": "MIT"
+}

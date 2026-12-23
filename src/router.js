@@ -1,0 +1,445 @@
+'use client';
+'use strict';
+// A small browser router for Next's App Router, in place of Next's own.
+// Next splits every page into segments, prefetches them one by one and guesses
+// at routes it hasn't seen. This asks for a page whole: the file Next already
+// built for it. Layouts shared with the page on screen keep their state.
+//
+// bin/rex.mjs puts this at next/dist/client/rex-router.js.
+// Not here yet: intercepted routes, several root layouts,
+// Cache Components.
+const React = require('react');
+const { jsx, jsxs } = require('react/jsx-runtime');
+const { flushSync } = require('react-dom');
+const { createRoot, hydrateRoot } = require('react-dom/client');
+const { createFromReadableStream, createTemporaryReferenceSet, encodeReply } = require('react-server-dom-webpack/client');
+const Contexts = require('../shared/lib/app-router-context.shared-runtime');
+const Hooks = require('../shared/lib/hooks-client-context.shared-runtime');
+const { ErrorBoundary } = require('./components/error-boundary');
+const { HTTPAccessFallbackBoundary } = require('./components/http-access-fallback/error-boundary');
+const { RedirectBoundary } = require('./components/redirect-boundary');
+const { isRedirectError } = require('./components/redirect-error');
+const { getURLFromRedirectError } = require('./components/redirect');
+const { AppRouterAnnouncer } = require('./components/app-router-announcer');
+const { getParamValueFromCacheKey } = require('./route-params');
+const { onRecoverableError } = require('./react-client-callbacks/on-recoverable-error');
+const { onCaughtError, onUncaughtError } = require('./react-client-callbacks/error-boundary-callbacks');
+const { addBasePath } = require('./add-base-path');
+const { removeBasePath } = require('./remove-base-path');
+
+const { Fragment, Suspense, startTransition, use, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } = React;
+const { LayoutRouterContext, TemplateContext } = Contexts;
+const LINK_IDLE = { pending: false };
+const LINK_PENDING = { pending: true };
+const NO_SCROLL = 1;
+const never = new Promise(() => {});
+
+// ---- Pages -----------------------------------------------------------------
+
+// `page` is what the reader has asked for: on screen, or about to be.
+let page;
+let show;
+let turn = 0;
+let waiting = false;
+let build;
+let instrumentation = [];
+let ids = 0;
+const started = Date.now().toString(36);
+const visited = new Map(); // history entry -> page, so Back needs no request
+const fetched = new Map(); // address -> { answer, until }
+
+const isPage = (segment) => typeof segment === 'string' && segment.startsWith('__PAGE__');
+const keyOf = (segment) => (typeof segment === 'string' ? (isPage(segment) ? '__PAGE__' : segment) : segment.slice(0, 3).join('|'));
+
+/** Next's wire format for a segment and what is under it, as we use it. */
+function read(wire, search) {
+  const segment = typeof wire.s === 'string' ? wire.s : [wire.s.n, wire.s.k ?? '', wire.s.t, wire.s.s];
+  const slots = {};
+  for (const [name, child] of wire.c ?? []) slots[name] = read(child, search);
+  return node(segment, wire.d, slots, search);
+}
+
+function node(segment, data, slots, search) {
+  // `tree` is the shape Next's own hooks read, such as useSelectedLayoutSegment.
+  const tree = [segment, Object.fromEntries(Object.entries(slots).map(([name, slot]) => [name, slot.tree]))];
+  if (isPage(segment)) tree[5] = search;
+  return { segment, data, slots, tree };
+}
+
+/** The new page, with the layouts it shares with the old one left as they are. */
+function merge(old, next, search) {
+  if (!old || keyOf(old.segment) !== keyOf(next.segment) || isPage(next.segment)) {
+    next.isNew = true;
+    return next;
+  }
+  const slots = {};
+  for (const name in next.slots) {
+    const [was, now] = [old.slots[name], next.slots[name]];
+    slots[name] = was && now.segment === '__DEFAULT__' ? was : merge(was, now, search);
+  }
+  return node(old.segment, old.data, slots, search);
+}
+
+const remember = (map, key, value, most) => {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > most) map.delete(map.keys().next().value);
+};
+
+const decode = (body, temporaryReferences) => createFromReadableStream(body, { callServer, temporaryReferences });
+
+/** Runs a server action. If it changed what pages show, or sent the reader elsewhere, that follows. */
+async function callServer(id, args) {
+  const references = createTemporaryReferenceSet();
+  const response = await fetch(location.pathname + location.search, {
+    method: 'POST',
+    headers: { accept: 'text/x-component', 'next-action': id },
+    body: await encodeReply(args, { temporaryReferences: references }),
+  });
+  const to = response.headers.get('x-action-redirect')?.split(';')[0];
+  if (to) {
+    location.assign(new URL(addBasePath(to), location.href));
+    return never;
+  }
+  const isData = response.headers.get('content-type')?.startsWith('text/x-component');
+  if (!isData) throw new Error(response.status >= 400 ? await response.text() : 'Unexpected answer from the server.');
+  const { a: result } = await decode(response.body, references);
+  const changed = response.headers.get('x-action-revalidated');
+  if (changed && changed !== '0') {
+    fetched.clear();
+    refresh();
+  }
+  return result;
+}
+
+/** A page's data, or null when only the browser itself can open the address. */
+async function request(url, priority) {
+  const to = new URL(url);
+  to.hash = '';
+  to.search += `${to.search ? '&' : '?'}_rsc`;
+  const response = await fetch(to, { headers: { rsc: '1' }, credentials: 'same-origin', priority });
+  if (!response.ok || !response.headers.get('content-type')?.startsWith('text/x-component')) return null;
+  const root = await decode(response.body);
+  if (root.b !== build || root.n !== undefined || !root.t) return null;
+  let href;
+  if (response.redirected) {
+    const at = new URL(response.url);
+    at.searchParams.delete('_rsc');
+    href = at.pathname + at.search;
+  }
+  return { root, href, fixed: response.headers.has('x-nextjs-prerender') };
+}
+
+function load(url, priority) {
+  const at = url.pathname + url.search;
+  const hit = fetched.get(at);
+  if (hit && hit.until > Date.now()) return hit.answer;
+  const entry = { answer: request(url, priority).catch(() => null), until: Date.now() + 30_000 };
+  remember(fetched, at, entry, 50);
+  entry.answer.then((answer) => {
+    if (answer?.fixed) entry.until = Date.now() + 300_000;
+    else if (!answer) fetched.delete(at);
+  });
+  return entry.answer;
+}
+
+let pendingLink = null;
+function markLink(link) {
+  pendingLink?.setOptimisticLinkStatus?.(LINK_IDLE);
+  link?.setOptimisticLinkStatus?.(LINK_PENDING);
+  pendingLink = link;
+}
+
+const hrefOf = (url) => url.pathname + url.search + url.hash;
+
+/** Loads an address and shows it once it and its code are here. */
+function open(url, { write, scroll = false, link = null, fresh = false }) {
+  const mine = ++turn;
+  waiting = true;
+  const next = load(url).then((answer) => {
+    if (mine !== turn) return never;
+    waiting = false;
+    if (!answer) {
+      if (write === 'push') location.assign(url); else location.replace(url);
+      return never;
+    }
+    const { root, href, fixed } = answer;
+    if (!fixed) fetched.delete(url.pathname + url.search);
+    const tree = read(root.t.t, root.q);
+    page = {
+      tree: fresh ? tree : merge(page.tree, tree, root.q),
+      head: root.t.h,
+      id: write === 'push' ? `${started}-${++ids}` : page.id,
+      href: href ? href + url.hash : hrefOf(url),
+      write, scroll,
+    };
+    return page;
+  });
+  startTransition(() => {
+    markLink(link);
+    show(next);
+  });
+}
+
+function navigate(href, type = 'push', scrolling = 0, link = null, transitionTypes, intent) {
+  if (/^[\s\u0000-\u001f]*j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:/i.test(href)) {
+    throw new Error('Next.js has blocked a javascript: URL as a security precaution.');
+  }
+  const url = new URL(addBasePath(href), location.href);
+  announce(href, type);
+  if (url.origin !== location.origin) {
+    if (type === 'push') location.assign(url); else location.replace(url);
+    return;
+  }
+  const scroll = scrolling !== NO_SCROLL;
+  if (url.hash && url.pathname === location.pathname && url.search === location.search) {
+    turn++;
+    waiting = false;
+    page = { ...page, href: hrefOf(url), write: type, scroll, id: type === 'push' ? `${started}-${++ids}` : page.id };
+    startTransition(() => { markLink(link); show(page); });
+    return;
+  }
+  open(url, { write: type, scroll, link });
+}
+
+function announce(url, type) {
+  for (const hooks of instrumentation) {
+    try { hooks?.onRouterTransitionStart?.(url, type, null); } catch (error) { console.error(error); }
+  }
+}
+
+const refresh = () => {
+  fetched.clear();
+  open(new URL(location.href), { write: 'replace', fresh: true });
+};
+
+const prefetch = (href) => {
+  const url = new URL(addBasePath(href), location.href);
+  if (url.origin === location.origin && !navigator.connection?.saveData) load(url, 'low');
+};
+
+const router = {
+  back: () => history.back(),
+  forward: () => history.forward(),
+  push: (href, options) => navigate(href, 'push', options?.scroll === false ? NO_SCROLL : 0),
+  replace: (href, options) => navigate(href, 'replace', options?.scroll === false ? NO_SCROLL : 0),
+  prefetch, refresh, hmrRefresh: refresh, bfcacheId: '0',
+};
+
+// ---- History ---------------------------------------------------------------
+
+function travel(state) {
+  if (!state) return;
+  if (!state.__NA) return location.reload();
+  announce(location.href, 'traverse');
+  const kept = visited.get(state.__rex);
+  if (!kept) return open(new URL(location.href), { write: 'replace' });
+  turn++;
+  waiting = false;
+  page = { ...kept, href: hrefOf(location), write: null, scroll: false };
+  // At once, so the page is tall enough when the browser puts the scroll back.
+  flushSync(() => show(page));
+}
+
+function watchHistory() {
+  for (const name of ['pushState', 'replaceState']) {
+    const real = history[name].bind(history);
+    history[name] = (data, unused, url) => {
+      if (data?.__NA || data?._N) return real(data, unused, url);
+      const { __NA = true, __rex = page.id } = history.state ?? {};
+      real({ ...data, __NA, __rex }, unused, url);
+      if (!url || waiting) return;
+      page = { ...page, href: hrefOf(location), write: null, scroll: false };
+      startTransition(() => show(page));
+    };
+  }
+  addEventListener('popstate', (event) => travel(event.state));
+  addEventListener('pageshow', (event) => event.persisted && show(page));
+  const redirected = (event) => {
+    const error = event.reason ?? event.error;
+    if (!isRedirectError(error)) return;
+    event.preventDefault();
+    router.replace(getURLFromRedirectError(error));
+  };
+  addEventListener('error', redirected);
+  addEventListener('unhandledrejection', redirected);
+  // The reader pressed Back while this page was still loading.
+  const { activation, currentEntry } = window.navigation ?? {};
+  if (activation?.entry && currentEntry && activation.entry.key !== currentEntry.key && history.state?.__NA) travel(history.state);
+}
+
+/** Writes the address as the page appears, before its layout effects read it. */
+function Address({ page }) {
+  useInsertionEffect(() => {
+    remember(visited, page.id, page, 30);
+    if (!page.write) return;
+    const state = { ...(page.write === 'first' ? history.state : null), __NA: true, __rex: page.id };
+    const push = page.write === 'push' && hrefOf(location) !== page.href;
+    page.write = null;
+    history[push ? 'pushState' : 'replaceState'](state, '', page.href);
+  }, [page]);
+  return null;
+}
+
+// ---- Rendering -------------------------------------------------------------
+
+function paramsOf(node, params = {}) {
+  if (Array.isArray(node.segment)) {
+    const value = getParamValueFromCacheKey(node.segment[1], node.segment[2]);
+    if (value !== null) params[node.segment[0]] = value;
+  }
+  for (const name in node.slots) paramsOf(node.slots[name], params);
+  return params;
+}
+
+function Router({ first, globalError }) {
+  const [state, setState] = useState(first);
+  show = setState;
+  const page = typeof state.then === 'function' ? use(state) : state;
+  const { tree, head, href } = page;
+  const [pathname, search] = useMemo(() => {
+    const url = new URL(href, location.href);
+    return [removeBasePath(url.pathname), url.searchParams];
+  }, [href]);
+  const params = useMemo(() => paramsOf(tree), [tree]);
+  const layout = useMemo(() => ({
+    parentRenderTree: tree, parentTree: tree.tree, parentSegmentPath: null, parentParams: {}, parentLoadingData: null,
+    url: href, isActive: true, page,
+  }), [tree, page]);
+  React.useEffect(watchHistory, []);
+  const provide = (context, value, children) => jsx(context.Provider, { value, children });
+  const content = jsxs(RedirectBoundary, {
+    children: [jsx(Fragment, { children: head.r }, page.head.key ??= `h${++ids}`), tree.data.r, jsx(AppRouterAnnouncer, { tree })],
+  });
+  return jsxs(Fragment, {
+    children: [
+      jsx(Address, { page }),
+      provide(Hooks.PathParamsContext, params, provide(Hooks.PathnameContext, pathname, provide(Hooks.SearchParamsContext, search,
+        provide(Contexts.AppRouterContext, router, provide(LayoutRouterContext, layout,
+          jsx(ErrorBoundary, { errorComponent: globalError[0], errorStyles: globalError[1], children: content })))))),
+    ],
+  });
+}
+
+/** Next's rule: go to the top unless the new part's top is already in view. */
+function Scroll({ node, page, children }) {
+  const part = useRef(null);
+  useLayoutEffect(() => {
+    if (!page.scroll || !(node.isNew || page.href.includes('#'))) return;
+    const hash = page.href.split('#')[1];
+    page.scroll = false;
+    if (hash && hash !== 'top') {
+      const id = decodeURIComponent(hash);
+      (document.getElementById(id) ?? document.getElementsByName(id)[0])?.scrollIntoView();
+      return;
+    }
+    const root = document.documentElement;
+    const top = Math.min(...[...(part.current?.getClientRects?.() ?? [])].map((r) => r.top));
+    const from = Number.parseFloat(getComputedStyle(root).scrollPaddingTop) || 0;
+    if (!hash && top >= from && top <= root.clientHeight) return;
+    root.scrollTo({ top: 0, behavior: 'instant' });
+  });
+  return jsx(Fragment, { ref: part, children });
+}
+
+function Segment({ node, params, page, path }) {
+  const value = useMemo(() => ({
+    parentRenderTree: node, parentTree: node.tree, parentSegmentPath: path, parentParams: params, parentLoadingData: null,
+    url: page.href, isActive: true, page,
+  }), [node, page]);
+  let content = node.data.r;
+  if (typeof content?.then === 'function') content = use(content);
+  if (content === null) use(never);
+  return jsx(LayoutRouterContext.Provider, { value, children: content });
+}
+
+function LayoutRouter({ parallelRouterKey: name, error, errorStyles, errorScripts, templateStyles, templateScripts, template, notFound, forbidden, unauthorized }) {
+  const { parentRenderTree, parentTree, parentSegmentPath, parentParams, parentLoadingData: loading, page } = useContext(LayoutRouterContext);
+  const node = parentRenderTree.slots[name];
+  if (!node) use(never);
+  let params = parentParams;
+  if (Array.isArray(node.segment)) {
+    const value = getParamValueFromCacheKey(node.segment[1], node.segment[2]);
+    if (value !== null) params = { ...params, [node.segment[0]]: value };
+  }
+  const path = parentSegmentPath === null ? [name] : [...parentSegmentPath, parentTree[0], name];
+  let content = jsx(HTTPAccessFallbackBoundary, {
+    notFound, forbidden, unauthorized,
+    children: jsx(RedirectBoundary, { children: jsx(Segment, { node, params, page, path }) }),
+  });
+  if (loading) content = jsx(Suspense, { fallback: jsxs(Fragment, { children: [loading[1], loading[2], loading[0]] }), children: content });
+  return jsxs(TemplateContext.Provider, {
+    value: jsx(Scroll, { node, page, children: jsx(ErrorBoundary, { errorComponent: error, errorStyles, errorScripts, children: content }) }),
+    children: [templateStyles, templateScripts, template],
+  }, keyOf(node.segment));
+}
+
+function LoadingBoundaryProvider({ loading, children }) {
+  const parent = useContext(LayoutRouterContext);
+  return parent === null ? children : jsx(LayoutRouterContext.Provider, { value: { ...parent, parentLoadingData: loading }, children });
+}
+
+// ---- Links -----------------------------------------------------------------
+
+const links = new WeakMap();
+const inView = typeof IntersectionObserver === 'function' && new IntersectionObserver((entries) => {
+  for (const { target, isIntersecting } of entries) if (isIntersecting) prefetch(links.get(target));
+}, { rootMargin: '200px' });
+
+const Links = {
+  IDLE_LINK_STATUS: LINK_IDLE,
+  PENDING_LINK_STATUS: LINK_PENDING,
+  mountLinkInstance(element, href, _router, _stage, enabled, setOptimisticLinkStatus) {
+    if (enabled) {
+      links.set(element, href);
+      if (inView) inView.observe(element);
+    }
+    return { setOptimisticLinkStatus };
+  },
+  mountFormInstance: (element, href) => Links.mountLinkInstance(element, href, null, 0, true, null),
+  unmountPrefetchableInstance(element) {
+    links.delete(element);
+    if (inView) inView.unobserve(element);
+  },
+  unmountLinkForCurrentNavigation(link) { if (pendingLink === link) pendingLink = null; },
+  setLinkForCurrentNavigation: (link) => startTransition(() => markLink(link)),
+  onNavigationIntent: (element) => links.has(element) && prefetch(links.get(element)),
+  onLinkVisibilityChanged() {},
+  pingVisibleLinks() {},
+};
+
+// ---- Start -----------------------------------------------------------------
+
+/** The page's data, written into its HTML as it streams. */
+function inlineData() {
+  const encoder = new TextEncoder();
+  let feed;
+  const stream = new ReadableStream({ start(controller) { feed = controller; } });
+  const take = ([kind, text]) => {
+    if (kind === 1) feed.enqueue(encoder.encode(text));
+    else if (kind === 3) feed.enqueue(Uint8Array.from(atob(text), (c) => c.charCodeAt(0)));
+  };
+  const queue = (self.__next_f ||= []);
+  queue.forEach(take);
+  queue.length = 0;
+  queue.push = take;
+  const end = () => feed.close();
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', end); else setTimeout(end);
+  return decode(stream);
+}
+
+async function hydrate(modules) {
+  instrumentation = modules ?? [];
+  const root = await inlineData();
+  build = root.b;
+  if (window.next) window.next.router = router;
+  page = {
+    tree: read(root.t.t, root.q), head: root.t.h, id: `${started}-0`, href: hrefOf(location), write: 'first', scroll: false,
+  };
+  const app = jsx(Router, { first: page, globalError: root.G });
+  const options = { onRecoverableError, onCaughtError, onUncaughtError };
+  if (document.documentElement.id === '__next_error__') createRoot(document, options).render(app);
+  else startTransition(() => { hydrateRoot(document, app, options); });
+}
+
+module.exports = { hydrate, navigate, router, prefetch, refresh, LayoutRouter, LoadingBoundaryProvider, Links };
