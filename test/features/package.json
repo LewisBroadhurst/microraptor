@@ -1,5 +1,5 @@
 {
-  "name": "rex-features",
+  "name": "microraptor-features",
   "private": true,
   "dependencies": {
     "next": "16.5.2",

@@ -1,4 +1,4 @@
-// What Rex changes in Next, what a page weighs, and that `next dev` still works.
+// What Microraptor changes in Next, what a page weighs, and that `next dev` still works.
 import { expect, test } from '@playwright/test';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -6,23 +6,23 @@ import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync }
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { KINDS, NEXT, REX, run, siteOf } from './sites.mjs';
+import { KINDS, NEXT, MICRORAPTOR, run, siteOf } from './sites.mjs';
 
 const filesIn = (folder) => readdirSync(folder, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name));
 
 test('--restore puts Next back, also after two installs', () => {
-  const site = mkdtempSync(path.join(os.tmpdir(), 'rex-restore-'));
+  const site = mkdtempSync(path.join(os.tmpdir(), 'microraptor-restore-'));
   const original = path.join(siteOf('react'), 'node_modules/next');
   const next = path.join(site, 'node_modules/next');
   try {
     cpSync(path.join(siteOf('react'), 'package.json'), path.join(site, 'package.json'));
     cpSync(original, next, { recursive: true });
-    run(site, 'node', REX);
-    const once = readFileSync(path.join(next, 'dist/client/rex-next.js'), 'utf8');
-    run(site, 'node', REX);
-    expect(readFileSync(path.join(next, 'dist/client/rex-next.js'), 'utf8') === once, 'a second install makes the same file').toBe(true);
-    run(site, 'node', REX, '--restore');
+    run(site, 'node', MICRORAPTOR);
+    const once = readFileSync(path.join(next, 'dist/client/microraptor.js'), 'utf8');
+    run(site, 'node', MICRORAPTOR);
+    expect(readFileSync(path.join(next, 'dist/client/microraptor.js'), 'utf8') === once, 'a second install makes the same file').toBe(true);
+    run(site, 'node', MICRORAPTOR, '--restore');
     const hash = (file) => createHash('sha1').update(path.basename(file) === 'package.json' ? JSON.stringify(JSON.parse(readFileSync(file, 'utf8'))) : readFileSync(file)).digest('hex');
     const changed = filesIn(original).filter((file) => hash(file) !== hash(path.join(next, path.relative(original, file))));
     expect(changed).toEqual([]);
@@ -32,7 +32,7 @@ test('--restore puts Next back, also after two installs', () => {
 });
 
 test('a page loads less JavaScript than the limit', () => {
-  const [react, rex] = KINDS.map((kind) => {
+  const [react, microraptor] = KINDS.map((kind) => {
     const build = path.join(siteOf(kind), '.next');
     const pages = filesIn(path.join(build, 'server/app')).filter((file) => file.endsWith('.html'));
     const weights = pages.map((page) => {
@@ -42,13 +42,13 @@ test('a page loads less JavaScript than the limit', () => {
     });
     return weights.reduce((a, b) => a + b, 0) / weights.length / 1000;
   });
-  console.log(`An average page: ${react.toFixed(1)} KB with React, ${rex.toFixed(1)} KB with Rex.`);
+  console.log(`An average page: ${react.toFixed(1)} KB with React, ${microraptor.toFixed(1)} KB with Microraptor.`);
   expect(react, 'the React site is still a fair comparison').toBeGreaterThan(130);
-  expect(rex, 'raise this only on purpose').toBeLessThan(43);
+  expect(microraptor, 'raise this only on purpose').toBeLessThan(43);
 });
 
 test('next dev runs and shows an edit without losing state', async ({ page }) => {
-  const site = siteOf('rex');
+  const site = siteOf('microraptor');
   const file = path.join(site, 'app/(main)/a/page.js');
   const source = readFileSync(file, 'utf8');
   const server = spawn('node', [NEXT, 'dev', '--port', '4710'], { cwd: site, stdio: 'ignore' });

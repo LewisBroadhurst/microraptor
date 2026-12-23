@@ -1,10 +1,17 @@
 {
-  "name": "rex-next",
+  "name": "microraptor",
   "version": "0.1.0",
   "description": "A smaller React and router for the browser half of a Next.js site",
+  "keywords": [
+    "nextjs",
+    "react",
+    "preact",
+    "performance",
+    "bundle-size"
+  ],
   "type": "module",
   "bin": {
-    "rex-next": "bin/rex.mjs"
+    "microraptor": "bin/microraptor.mjs"
   },
   "files": [
     "bin",
@@ -27,7 +34,9 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LewisBroadhurst/rex.git"
+    "url": "git+https://github.com/LewisBroadhurst/microraptor.git"
   },
+  "homepage": "https://github.com/LewisBroadhurst/microraptor#readme",
+  "bugs": "https://github.com/LewisBroadhurst/microraptor/issues",
   "license": "MIT"
 }

@@ -1,11 +1,11 @@
-// Compares a site built twice, in <folder>/<name>-react and <folder>/<name>-rex: opens every page,
+// Compares a site built twice, in <folder>/<name>-react and <folder>/<name>-microraptor: opens every page,
 // presses every control and follows links in both, and lists what differs.
 //   node test/compare.mjs <folder> <name> <port> [pages]
 //   PRESSES=10 LINKS=3 per page, SHARD=0/3 a third of the pages, WAIT=1300 ms before looking, ONLY=/a,/b
 //   SLOW=4 slows the browser's processor down that many times, as on a busy machine
 //   STRICT=1 fails on a crash, an error, or a press that fails or goes elsewhere. Counts and words can differ by themselves.
 import { spawn } from 'node:child_process'; import { readFileSync, readdirSync, statSync } from 'node:fs'; import { gzipSync } from 'node:zlib'; import path from 'node:path'; import { chromium } from '@playwright/test';
-const [, , dir, name, port0, most = '60'] = process.argv; const kinds = ['react', 'rex'];
+const [, , dir, name, port0, most = '60'] = process.argv; const kinds = ['react', 'microraptor'];
 const at = Object.fromEntries(kinds.map((k, i) => [k, { web: path.resolve(dir, `${name}-${k}`), port: +port0 + i }]));
 const servers = kinds.map((k) => spawn('node', ['node_modules/next/dist/bin/next', 'start', '--port', String(at[k].port)], { cwd: at[k].web, stdio: 'ignore' }));
 process.on('exit', () => servers.forEach((s) => s.kill()));
@@ -23,7 +23,7 @@ const CONTROLS = 'button,[role=tab],[role=combobox],[role=switch],[role=checkbox
 // Waits until nothing has been added or taken away for a while, as a busy machine takes longer.
 const quiet = (p, ms) => p.evaluate((ms) => new Promise((done) => { let t = setTimeout(done, ms); setTimeout(done, 5000); new MutationObserver(() => { clearTimeout(t); t = setTimeout(done, ms); }).observe(document, { childList: true, subtree: true }); }), ms).catch(() => p.waitForTimeout(ms));
 const moved = async (p, from, ms) => { await p.waitForURL((u) => u.pathname !== from, { timeout: 15000, waitUntil: 'commit' }).catch(() => {}); await quiet(p, ms); };
-const browser = await chromium.launch(); const got = { react: {}, rex: {} };
+const browser = await chromium.launch(); const got = { react: {}, microraptor: {} };
 const one = async (k, ctx, r) => { const base = `http://localhost:${at[k].port}`; const p = await ctx.newPage(); p.setDefaultTimeout(5000); if (process.env.SLOW) await (await ctx.newCDPSession(p)).send('Emulation.setCPUThrottlingRate', { rate: +process.env.SLOW }); const errs = []; let js = 0; const bits = [];
   p.on('pageerror', (e) => errs.push((e.stack || e.message).slice(0, 500))); p.on('console', (m) => m.type() === 'error' && !/Failed to load|ERR_FAILED/.test(m.text()) && errs.push(m.text().slice(0, 500))); p.on('response', (q) => { if (/\.js(\?|$)/.test(q.url())) bits.push(q.body().then((b) => { js += gzipSync(b).length; }).catch(() => {})); });
   const out = { errs, acts: [] }; const open = async () => { await p.goto(base + r, { waitUntil: 'load', timeout: 60000 }); await quiet(p, +(process.env.WAIT ?? 1300)); };
@@ -39,12 +39,12 @@ const one = async (k, ctx, r) => { const base = `http://localhost:${at[k].port}`
   } catch (e) { out.crash = e.message.slice(0, 200); }
   await p.close(); return out; };
 await Promise.all(kinds.map(async (k) => { const q = [...routes]; await Promise.all(Array.from({ length: 5 }, async () => { for (let r; (r = q.shift());) { const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' }); const base = `http://localhost:${at[k].port}`; await ctx.route((u) => u.origin !== base, (x) => x.abort()); got[k][r] = await one(k, ctx, r); await ctx.close(); } })); }));
-await browser.close(); let same = 0, acts = 0, bad = 0; const seen = {}; const keys = ['els', 'text', 'title', 'open', 'path', 'dark', 'live', 'value', 'docs', 'failed']; const sum = { react: 0, rex: 0 };
+await browser.close(); let same = 0, acts = 0, bad = 0; const seen = {}; const keys = ['els', 'text', 'title', 'open', 'path', 'dark', 'live', 'value', 'docs', 'failed']; const sum = { react: 0, microraptor: 0 };
 const why = (x, y) => keys.filter((q) => x?.[q] !== y?.[q]).map((q) => { if (q !== 'text') return `${q}: ${String(x?.[q]).slice(0, 110)} -> ${String(y?.[q]).slice(0, 110)}`; let i = 0; while (x.text?.[i] === y.text?.[i] && i < 1e5) i++; return `text: "${x.text?.slice(Math.max(0, i - 15), i + 35)}" -> "${y.text?.slice(Math.max(0, i - 15), i + 35)}"`; });
 const note = (key, where) => { (seen[key] ??= []).push(where); };
-for (const r of routes) { const x = got.react[r], y = got.rex[r]; sum.react += x.js ?? 0; sum.rex += y.js ?? 0; const w = why(x, y); if (x.crash || y.crash) w.push(`crash: ${x.crash} -> ${y.crash}`); if (y.loadErrs > x.loadErrs) w.push(`errors: ${y.errs[0].slice(0, 260)}`); if (w.length) note(`LOAD ${w.join(' | ')}`, r); else same++;
+for (const r of routes) { const x = got.react[r], y = got.microraptor[r]; sum.react += x.js ?? 0; sum.microraptor += y.js ?? 0; const w = why(x, y); if (x.crash || y.crash) w.push(`crash: ${x.crash} -> ${y.crash}`); if (y.loadErrs > x.loadErrs) w.push(`errors: ${y.errs[0].slice(0, 260)}`); if (w.length) note(`LOAD ${w.join(' | ')}`, r); else same++;
   for (const b of y.acts ?? []) { const a = x.acts?.find((q) => q.i === b.i && q.label === b.label); if (!a) continue; acts++; const v = why(a.state, b.state); if (b.errs.length > a.errs.length) v.push(`errors: ${b.errs[0].slice(0, 260)}`); if (v.length) { bad++; note(`PRESS ${b.label} ${v.join(' | ')}`, r); } } }
-console.log(`${name}: ${routes.length} pages, ${same} load the same; ${acts} controls and links pressed, ${bad} behave differently; JavaScript per page ${(sum.react / routes.length / 1000).toFixed(0)} -> ${(sum.rex / routes.length / 1000).toFixed(0)} KB gzipped (${(100 - (100 * sum.rex) / sum.react).toFixed(0)}% less); React's own errors on ${routes.filter((r) => got.react[r].errs.length).length} pages, Rex ${routes.filter((r) => got.rex[r].errs.length).length}`);
+console.log(`${name}: ${routes.length} pages, ${same} load the same; ${acts} controls and links pressed, ${bad} behave differently; JavaScript per page ${(sum.react / routes.length / 1000).toFixed(0)} -> ${(sum.microraptor / routes.length / 1000).toFixed(0)} KB gzipped (${(100 - (100 * sum.microraptor) / sum.react).toFixed(0)}% less); React's own errors on ${routes.filter((r) => got.react[r].errs.length).length} pages, Microraptor ${routes.filter((r) => got.microraptor[r].errs.length).length}`);
 // What fails comes first, so the limit never hides it.
 const broken = Object.keys(seen).filter((key) => /(^LOAD |^PRESS .* |\| )(crash|errors|failed|path|title|docs): /.test(key));
 Object.entries(seen).sort((a, b) => broken.includes(b[0]) - broken.includes(a[0]) || b[1].length - a[1].length).slice(0, 25).forEach(([k, v]) => console.log(`  ${broken.includes(k) ? 'BROKEN ' : ''}${v.length}x ${k.slice(0, 620)}\n      ${v.slice(0, 3).join(' ')}`));

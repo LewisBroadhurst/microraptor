@@ -1,31 +1,32 @@
-<img src="assets/rex.svg" alt="" width="120">
+<img src="assets/microraptor.svg" alt="" width="120">
 
-# Rex
+# Microraptor
 
-[![Tests](https://github.com/LewisBroadhurst/rex/actions/workflows/test.yml/badge.svg)](https://github.com/LewisBroadhurst/rex/actions/workflows/test.yml)
+[![Tests](https://github.com/LewisBroadhurst/microraptor/actions/workflows/test.yml/badge.svg)](https://github.com/LewisBroadhurst/microraptor/actions/workflows/test.yml)
 
-**React, next.** A smaller React and router for the browser half of a Next.js site. Your code doesn't change, and the
-server keeps the real React.
+A smaller React and router for the browser half of a Next.js site. Your code doesn't change, and the server keeps the
+real React.
 
-> **Experimental.** It works with Next 16.5.2 only and replaces files inside Next. Don't put it on a site people rely on.
+> **Experimental.** It works with Next 16.5.2 only and replaces files inside Next. Don't put it on a site people rely
+on.
 
 ## Results
 
 JavaScript an average page downloads, gzipped, on production builds of four sites:
 
-| Site | React and Next | Rex | Less |
+| Site | React and Next | Microraptor | Less |
 | --- | --- | --- | --- |
 | [Next.js blog starter](https://github.com/vercel/next.js/tree/canary/examples/blog-starter) | 146 KB | 47 KB | 68% |
 | [StratDeck](https://www.stratdeck.uk), my own site, 138 pages | 191 KB | 93 KB | 51% |
 | [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard), 38 pages | 358 KB | 255 KB | 29% |
 | [Magic UI portfolio](https://github.com/magicuidesign/portfolio), 9 pages | 360 KB | 263 KB | 27% |
 
-Rex saves about 100 KB a page, so the lighter the site, the bigger the share. The three open-source sites were moved to
-Next 16.5.2 first.
+Microraptor saves about 100 KB a page, so the lighter the site, the bigger the share. The three open-source sites were
+moved to Next 16.5.2 first.
 
 How soon a tap works, averaged over six StratDeck pages, five runs each, over HTTP/2:
 
-| Connection | React and Next | Rex | Sooner |
+| Connection | React and Next | Microraptor | Sooner |
 | --- | --- | --- | --- |
 | Slow 4G (1.6 Mbps, 150 ms) | 2,038 ms | 1,473 ms | 28% |
 | 4G (9 Mbps, 85 ms) | 754 ms | 583 ms | 23% |
@@ -41,13 +42,13 @@ an earlier version that was about 6 KB bigger. StratDeck's live site still runs 
 In a site on Next 16.5.2 that uses the App Router:
 
 ```bash
-npx github:LewisBroadhurst/rex
+npx microraptor
 ```
 
 Then build as usual. To go back:
 
 ```bash
-npx github:LewisBroadhurst/rex --restore
+npx microraptor --restore
 ```
 
 Installing packages can undo it, so run it again afterwards.
@@ -55,19 +56,19 @@ Installing packages can undo it, so run it again afterwards.
 ## What it does
 
 - **The library** is a fork of [Preact](https://github.com/preactjs/preact) that reads React Server Components and
-  attaches to a page in parts: what's on screen first, the rest when the browser is idle, and whatever you touch at once.
-  It's 15.3 KB gzipped, where the `react-dom` file it replaces is 73.3 KB.
-- **The router** is new. Next's fetches a page in segments and predicts routes. This one fetches the page whole, from the
-  file Next already built, and keeps the layouts two pages share.
-- **The rest of Next** that every page loads is about 70 small files. Rex packs what it needs of them into one, and leaves
-  the crash screen and the code for sending server actions until they're needed.
+  attaches to a page in parts: what's on screen first, the rest when the browser is idle, and whatever you touch at
+  once. It's 15.3 KB gzipped, where the `react-dom` file it replaces is 73.3 KB.
+- **The router** is new. Next's fetches a page in segments and predicts routes. This one fetches the page whole, from
+  the file Next already built, and keeps the layouts two pages share.
+- **The rest of Next** that every page loads is about 70 small files. Microraptor packs what it needs of them into one,
+  and leaves the crash screen and the code for sending server actions until they're needed.
 
 ## What works
 
 Links, layouts, templates, dynamic and parallel routes, intercepted routes, streaming, `loading.js`, `error.js`,
 `not-found.js`, redirects, `proxy.js`, search params, metadata, server actions, form actions, `useActionState`,
-`useFormStatus`, `useOptimistic`, `<Activity>`, and `next/link`, `form`, `image`, `script` and `dynamic`. `next dev` runs
-the real React.
+`useFormStatus`, `useOptimistic`, `<Activity>`, and `next/link`, `form`, `image`, `script` and `dynamic`. `next dev`
+runs the real React.
 
 ## What doesn't work
 
@@ -82,23 +83,23 @@ the real React.
 
 ## How it's checked
 
-[Playwright](https://playwright.dev) runs 52 checks of Next's features on the same site with React and with Rex, in
-Chromium and WebKit, and expects the same result. All but the view transition animation match. It also checks that
+[Playwright](https://playwright.dev) runs 53 checks of Next's features on the same site with React and with Microraptor,
+in Chromium and WebKit, and expects the same result. All but the view transition animation match. It also checks that
 `--restore` puts Next back, that `next dev` works, and that a page stays under a size limit. This runs on every change.
 
-`test/compare.mjs` opens a site's pages in both versions, presses the controls, follows links, goes back, and lists every
-difference. Trying it on other people's sites found two bugs that StratDeck never hit: a crash with Recharts, which freezes
-the elements it stores, and charts losing their colours. Both are fixed. StratDeck's 34 end-to-end tests pass too, apart
-from one that sometimes fails with React as well.
+`test/compare.mjs` opens a site's pages in both versions, presses the controls, follows links, goes back, and lists
+every difference. Trying it on other people's sites found two bugs that StratDeck never hit: a crash with Recharts,
+which freezes the elements it stores, and charts losing their colours. Both are fixed. StratDeck's 34 end-to-end tests
+pass too, apart from one that sometimes fails with React as well.
 
-Those three open-source sites are also built and compared in CI, each week and whenever Rex's code changes.
+Those three open-source sites are also built and compared in CI, each week and whenever Microraptor's code changes.
 
 ```bash
 npm install
 npx playwright install chromium webkit
 npm test                                     # everything on the test site
 node test/outside.mjs blog                   # or portfolio, dashboard
-node test/compare.mjs <folder> <name> 4600   # compares <folder>/<name>-react with <folder>/<name>-rex
+node test/compare.mjs <folder> <name> 4600   # compares <folder>/<name>-react with <folder>/<name>-microraptor
 ```
 
 ## How it was made
@@ -108,5 +109,5 @@ the trade-offs and when it wasn't good enough. Claude wrote most of the code.
 
 ## Licence
 
-MIT. The library is based on Preact, copyright Jason Miller, also MIT: see `LICENSE-preact`. Rex isn't affiliated with
-Meta, Vercel or the Preact team.
+MIT. The library is based on Preact, copyright Jason Miller, also MIT: see `LICENSE-preact`. Microraptor isn't
+affiliated with Meta, Vercel or the Preact team.
