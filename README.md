@@ -51,7 +51,7 @@ JavaScript an average page downloads, gzipped, on production builds of six sites
 | Site | React and Next | Raptor | Less |
 | --- | --- | --- | --- |
 | [Next.js blog starter](https://github.com/vercel/next.js/tree/canary/examples/blog-starter) | 146 KB | 47 KB | 68% |
-| [StratDeck](https://www.stratdeck.uk), my own site, 138 pages | 191 KB | 93 KB | 51% |
+| [StratDeck](https://www.stratdeck.uk), my own site, 138 pages | 191 KB | 94 KB | 51% |
 | [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard), 38 pages | 358 KB | 255 KB | 29% |
 | [Magic UI portfolio](https://github.com/magicuidesign/portfolio), 9 pages | 360 KB | 263 KB | 27% |
 | [NextAdmin](https://github.com/NextAdminHQ/nextjs-admin-dashboard), 19 pages | 472 KB | 371 KB | 21% |
@@ -59,7 +59,8 @@ JavaScript an average page downloads, gzipped, on production builds of six sites
 
 Raptor takes about 100 KB off a page, so the lighter the site, the bigger the share. TailAdmin's pages are lighter too,
 but Raptor also fetches the pages they link to, one with a large calendar, and Next doesn't. The open-source sites were
-moved to Next 16.5 first.
+moved to Next 16.5 first, and their figures include code fetched ahead for other pages. StratDeck's is each page's own
+code: with what's fetched ahead it's 227 KB to 129 KB, 43% less.
 
 How soon a tap works, averaged over six StratDeck pages, five runs each, over HTTP/2:
 
