@@ -53,7 +53,8 @@ let oldBeforeUnmount = options.unmount;
 const RAF_TIMEOUT = 35;
 let prevRaf;
 
-options._flushEffects = flushUnmountCleanups;
+// As in React, effects left from the last update run before the next one starts.
+options._flushEffects = () => options._busy || flushAfterPaintEffects();
 
 /** @type {(vnode: import('./internal').VNode) => void} */
 options._render = vnode => {
@@ -105,11 +106,20 @@ options.diffed = vnode => {
 // TODO: Improve typing of commitQueue parameter
 /** @type {(vnode: import('./internal').VNode, commitQueue: any) => void} */
 options._commit = (vnode, commitQueue) => {
+	runEffects(commitQueue, true);
+	runEffects(commitQueue);
+
+	if (oldCommit) oldCommit(vnode, commitQueue);
+};
+
+/** Insertion effects run first, everywhere, then layout effects. */
+function runEffects(commitQueue, early) {
+	const now = cb => cb._value && (!early || cb._early);
 	commitQueue.some(component => {
 		try {
-			component._renderCallbacks.some(invokeCleanup);
+			component._renderCallbacks.some(cb => now(cb) && invokeCleanup(cb));
 			component._renderCallbacks = component._renderCallbacks.filter(cb =>
-				cb._value ? invokeEffect(cb) : true
+				now(cb) ? invokeEffect(cb) : true
 			);
 		} catch (e) {
 			// Only this component skips its remaining effects, commitRoot rethrows
@@ -121,9 +131,7 @@ options._commit = (vnode, commitQueue) => {
 			];
 		}
 	});
-
-	if (oldCommit) oldCommit(vnode, commitQueue);
-};
+}
 
 /** @type {(vnode: import('./internal').VNode) => void} */
 options.unmount = vnode => {
@@ -298,15 +306,23 @@ export function useEffect(callback, args) {
  * @param {unknown[]} args
  * @returns {void}
  */
-export function useLayoutEffect(callback, args) {
+export const useLayoutEffect = (callback, args) => addEffect(callback, args, false);
+
+/** For what layout effects count on, such as styles or the page's address. */
+export const useInsertionEffect = (callback, args) => addEffect(callback, args, true);
+
+function addEffect(callback, args, early) {
 	/** @type {import('./internal').EffectHookState} */
 	const state = getHookState(4);
 	if (!options._skipEffects && argsChanged(state._args, args)) {
 		state._passive = false;
+		state._early = early;
 		state._value = callback;
 		state._pendingArgs = args;
 
-		currentComponent._renderCallbacks.push(state);
+		// Drawn twice in one update, it still runs once.
+		if (!currentComponent._renderCallbacks.includes(state))
+			currentComponent._renderCallbacks.push(state);
 	}
 }
 
@@ -483,25 +499,30 @@ function flushUnmountCleanups(isPaint) {
 function flushAfterPaintEffects() {
 	// The page is still being attached, a slice at a time.
 	if (options._busy) return void afterNextFrame(flushAfterPaintEffects);
-	let component;
 	// The loop picks up components unmounted by an effect we just invoked, which
 	// don't necessarily schedule a flush of their own.
 	do {
 		flushUnmountCleanups(1);
 
-		while ((component = afterPaintEffects.shift())) {
-			const hooks = component.__hooks;
-			if (!component._parentDom || !hooks) continue;
-			try {
-				hooks._pendingEffects.some(invokeCleanup);
-				hooks._pendingEffects.some(invokeEffect);
-				hooks._pendingEffects = [];
-			} catch (e) {
-				hooks._pendingEffects = [];
-				options._catchError(e, component._vnode);
-			}
+		// Every cleanup before any effect: one that empties a shared store is
+		// followed by all of those that fill it.
+		const due = afterPaintEffects
+			.splice(0)
+			.filter(c => c._parentDom && c.__hooks);
+		for (const run of [invokeCleanup, invokeEffect]) {
+			due.forEach(component => {
+				const hooks = component.__hooks;
+				if (!hooks) return;
+				try {
+					hooks._pendingEffects.some(run);
+				} catch (e) {
+					hooks._pendingEffects = [];
+					options._catchError(e, component._vnode);
+				}
+				if (run == invokeEffect) hooks._pendingEffects = [];
+			});
 		}
-	} while (unmountCleanups.length);
+	} while (unmountCleanups.length || afterPaintEffects.length);
 }
 
 let HAS_RAF = typeof requestAnimationFrame == 'function';

@@ -674,7 +674,12 @@ function diffElementNodes(
 			dom.innerHTML = '<script></script>';
 			dom = dom.firstChild;
 		} else {
-			dom = doc.createElementNS(namespace, nodeType, newProps.is ? newProps : NULL);
+			// A library's own document may only have createElement, as React needs.
+			const is = newProps.is ? newProps : NULL;
+			dom =
+				namespace == XHTML_NAMESPACE
+					? doc.createElement(nodeType, is)
+					: doc.createElementNS(namespace, nodeType, is);
 		}
 
 		// we are creating a new node, so we can assume this is a new subtree (in

@@ -18,8 +18,8 @@ const converted = new WeakMap();
 /** The props of what came in the page's data, not drawn by a component. */
 export const fromServer = new WeakSet();
 
-const isLazy = x => x.$$typeof === LAZY;
-const read = lazy => lazy._init(lazy._payload);
+export const isLazy = x => x.$$typeof === LAZY;
+export const read = lazy => lazy._init(lazy._payload);
 
 function LazyNode(props) {
 	return read(props.l);

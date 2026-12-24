@@ -2,6 +2,7 @@
 // presses every control and follows links in both, and lists what differs.
 //   node test/compare.mjs <folder> <name> <port> [pages]
 //   PRESSES=10 LINKS=3 per page, SHARD=0/3 a third of the pages, WAIT=1300 ms before looking, ONLY=/a,/b
+//   PARAMS=locale=en fills in /[locale]/about
 //   SLOW=4 slows the browser's processor down that many times, as on a busy machine
 //   STRICT=1 fails on a crash, an error, or a press that fails or goes elsewhere. Counts and words can differ by themselves.
 import { spawn } from 'node:child_process'; import { readFileSync, readdirSync, statSync } from 'node:fs'; import { gzipSync } from 'node:zlib'; import path from 'node:path'; import { chromium } from '@playwright/test';
@@ -12,8 +13,9 @@ process.on('exit', () => servers.forEach((s) => s.kill()));
 for (const k of kinds) for (let i = 0; i < 100; i++) { try { await fetch(`http://localhost:${at[k].port}/`); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
 const walk = (d, r = '') => readdirSync(d).flatMap((x) => (statSync(path.join(d, x)).isDirectory() ? walk(path.join(d, x), `${r}/${x}`) : x.endsWith('.html') ? [`${r}/${x.slice(0, -5)}`] : []));
 const { SHARD = '0/1', LINKS = '6' } = process.env; const [shard, shards] = SHARD.split('/').map(Number);
+const params = Object.fromEntries(new URLSearchParams(process.env.PARAMS));
 // Pages drawn on request have no .html, so they come from Next's own list.
-const listed = Object.entries(JSON.parse(readFileSync(path.join(at.react.web, '.next/app-path-routes-manifest.json'), 'utf8'))).filter(([f]) => f.endsWith('/page')).map(([, r]) => r);
+const listed = Object.entries(JSON.parse(readFileSync(path.join(at.react.web, '.next/app-path-routes-manifest.json'), 'utf8'))).filter(([f]) => f.endsWith('/page')).map(([, r]) => r.replace(/\[(\w+)\]/g, (part, name) => params[name] ?? part));
 const routes = [...new Set([...walk(path.join(at.react.web, '.next/server/app')).map((r) => (r === '/index' ? '/' : r)), ...listed])].filter((r) => !/_global-error|_not-found|\[/.test(r)).sort().filter((r) => !process.env.ONLY || process.env.ONLY.split(',').includes(r)).slice(0, +most).filter((_, i) => i % shards === shard);
 // Generated ids, clocks and random numbers differ from load to load.
 // Recharts keeps a hidden box off screen to measure words in, with the last one left inside.

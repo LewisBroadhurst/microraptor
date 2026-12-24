@@ -169,10 +169,28 @@ export function again(c) {
  */
 const depthSort = (a, b) => a._vnode._depth - b._vnode._depth;
 
+/**
+ * As in React, everything an update changes is in the page before any of its refs
+ * and layout effects run, and those run children first. Readers of a context are
+ * queued one by one, so an effect could otherwise see them before they changed.
+ */
+function commitAll(done) {
+	done = done.splice(0).sort((a, b) => b[1]._depth - a[1]._depth);
+	const refs = done.flatMap(d => d[2]);
+	// A later render of the same update can take off what an earlier one drew.
+	const queue = done.flatMap(d => d[0]).filter(c => c._parentDom);
+	if (done[0]) commitRoot(queue, done[0][1], refs);
+}
+
 /** Flush the render queue by rerendering all queued components */
 function process() {
 	// Updates wait for the page to be attached. Input finishes that first.
 	if (options._busy) return void (options._wake = process);
+	const done = [];
+	// Updates made by effects this run flushed: they come after, so the browser can
+	// draw and answer in between, however long effects go on updating.
+	let later = [];
+	let flushed = false;
 	try {
 		let c,
 			l = 1,
@@ -185,10 +203,20 @@ function process() {
 
 		// Don't update `renderCount` yet. Keep its value non-zero to prevent unnecessary
 		// process() calls from getting scheduled while `queue` is still being consumed.
-		while (rerenderQueue.length) {
+		while (rerenderQueue.length || done.length) {
+			if (!rerenderQueue.length) {
+				commitAll(done);
+				continue;
+			}
+
 			// Passive cleanups of what earlier commits unmounted run before any
 			// effect the next render flushes (see #5410).
-			if (options._flushEffects) options._flushEffects();
+			if (!done.length && options._flushEffects) {
+				const before = rerenderQueue.length;
+				options._flushEffects();
+				if (flushed) later.push(...rerenderQueue.splice(before));
+				flushed = true;
+			}
 
 			// Keep the rerender queue sorted by (depth, insertion order). The queue
 			// will initially be sorted on the first iteration only if it has more than 1 item.
@@ -234,7 +262,7 @@ function process() {
 
 				newVNode._original = oldVNode._original;
 				newVNode._parent._children[newVNode._index] = newVNode;
-				commitRoot(commitQueue, newVNode, refQueue);
+				done.push([commitQueue, newVNode, refQueue]);
 				oldVNode._parent = oldVNode._dom = NULL;
 
 				// Stop at root boundaries (_parentDom)
@@ -255,8 +283,11 @@ function process() {
 			}
 		}
 	} finally {
+		// Only after a crash: what was drawn before it still has to be told.
+		if (done.length) commitAll(done);
+		rerenderQueue.push(...later);
 		if ((rerenderCount = rerenderQueue.length)) {
-			(prevDebounce || queueMicrotask)(process);
+			(later.length ? setTimeout : prevDebounce || queueMicrotask)(process);
 		}
 	}
 }

@@ -19,9 +19,8 @@ import * as Contexts from '../shared/lib/app-router-context.shared-runtime';
 import * as Hooks from '../shared/lib/hooks-client-context.shared-runtime';
 import { ErrorBoundary } from './components/error-boundary';
 import { HTTPAccessFallbackBoundary } from './components/http-access-fallback/error-boundary';
-import { RedirectBoundary } from './components/redirect-boundary';
 import { isRedirectError } from './components/redirect-error';
-import { getURLFromRedirectError } from './components/redirect';
+import { getRedirectTypeFromError, getURLFromRedirectError } from './components/redirect';
 import { AppRouterAnnouncer } from './components/app-router-announcer';
 import { getParamValueFromCacheKey } from './route-params';
 import { onRecoverableError } from './react-client-callbacks/on-recoverable-error';
@@ -406,7 +405,7 @@ function Router({ first, globalError }) {
   React.useEffect(watchHistory, []);
   const provide = (context, value, children) => jsx(context.Provider, { value, children });
   const content = jsxs(RedirectBoundary, {
-    children: [jsx(Fragment, { children: head.r }, page.head.key ??= `h${++ids}`), tree.data.r, jsx(AppRouterAnnouncer, { tree })],
+    page, children: [jsx(Fragment, { children: head.r }, page.head.key ??= `h${++ids}`), tree.data.r, jsx(AppRouterAnnouncer, { tree })],
   });
   return jsxs(Fragment, {
     children: [
@@ -416,6 +415,21 @@ function Router({ first, globalError }) {
           jsx(ErrorBoundary, { errorComponent: globalError[0], errorStyles: globalError[1], children: content })))))),
     ],
   });
+}
+
+/** Draws nothing from a redirect until another page is here: drawn again before that, it would only redirect again. */
+class RedirectBoundary extends React.Component {
+  state = { to: null, page: null };
+  static getDerivedStateFromError(error) {
+    if (!isRedirectError(error)) throw error;
+    return { to: 'handled' in error ? null : { href: getURLFromRedirectError(error), type: getRedirectTypeFromError(error) } };
+  }
+  static getDerivedStateFromProps = ({ page }, state) => (page === state.page ? null : { page, to: null });
+  render() { return this.state.to ? jsx(Redirect, this.state.to) : this.props.children; }
+}
+function Redirect({ href, type }) {
+  React.useEffect(() => startTransition(() => router[type === 'push' ? 'push' : 'replace'](href)), [href, type]);
+  return null;
 }
 
 /** Next's rule: go to the top unless the new part's top is already in view. */
@@ -463,7 +477,7 @@ export function LayoutRouter({ parallelRouterKey: name, error, errorStyles, erro
   const path = parentSegmentPath === null ? [name] : [...parentSegmentPath, parentTree[0], name];
   let content = jsx(HTTPAccessFallbackBoundary, {
     notFound, forbidden, unauthorized,
-    children: jsx(RedirectBoundary, { children: jsx(Segment, { node, params, page, path }) }),
+    children: jsx(RedirectBoundary, { page, children: jsx(Segment, { node, params, page, path }) }),
   });
   // The key: what waits under a loading.js that came by itself never continues. The page replaces it.
   if (loading) content = jsx(Suspense, { fallback: jsxs(Fragment, { children: [loading[1], loading[2], loading[0]] }), children: content }, node.data ? 'page' : 'wait');

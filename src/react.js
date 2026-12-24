@@ -39,6 +39,7 @@ const {
 	useEffect,
 	useId,
 	useImperativeHandle,
+	useInsertionEffect,
 	useLayoutEffect,
 	useMemo,
 	useReducer,
@@ -324,7 +325,7 @@ export const React = {
 	useEffectEvent,
 	useId,
 	useImperativeHandle,
-	useInsertionEffect: useLayoutEffect,
+	useInsertionEffect,
 	useLayoutEffect,
 	useMemo,
 	useOptimistic,
@@ -346,19 +347,17 @@ export const Compiler = {
 function flushSync(fn) {
 	finish();
 	hurry();
-	const { debounceRendering, _flushEffects } = options;
+	const { debounceRendering } = options;
 	let flush;
 	options.debounceRendering = f => (flush = f);
 	transition.sync++;
 	try {
 		const result = fn && fn();
-		options._flushEffects = undefined;
 		if (flush) flush();
 		return result;
 	} finally {
 		transition.sync--;
 		options.debounceRendering = debounceRendering;
-		options._flushEffects = _flushEffects;
 	}
 }
 

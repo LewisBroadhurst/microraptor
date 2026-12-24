@@ -15,5 +15,9 @@ export const assign = Object.assign;
 export const isOnly = type => /^(html|head|body)$/.test(type);
 
 export function removeNode(node) {
-	if (node && node.parentNode && !isOnly(node.localName)) node.remove();
+	if (node && node.parentNode && !isOnly(node.localName))
+		node.parentNode.removeChild(node);
 }
+
+// React Aria's lists are drawn into objects of its own that also say 8.
+export const isComment = n => !!n && n.nodeType == 8 && n.data != null;
