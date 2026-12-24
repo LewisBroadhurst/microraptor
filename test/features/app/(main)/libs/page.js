@@ -24,6 +24,8 @@ export default function Page() {
       <Suspense fallback="waiting"><Slow /></Suspense>
       </div>
       <Link id="to-moved" href="/moved">Moved</Link>
+      <Link id="to-drawn" href="/slow">Drawn on request</Link>
+      <Link prefetch={true} href="/search?q=whole">Fetched whole</Link>
       <List />
       <Fold><FoldPanel /></Fold>
       <Kids />

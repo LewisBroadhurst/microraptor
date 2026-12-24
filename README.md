@@ -97,8 +97,6 @@ runs the real React.
 - Cache Components. Raptor won't install on a site that turns them on.
 - `<ViewTransition>`: the content changes without the animation.
 - Effects inside a hidden `<Activity>` keep running. React stops them.
-- A page linked from the one on screen is fetched whole in advance, even if the server has to draw it on request. Next
-  fetches less of those, so a site with many of them sees more server work and downloads.
 - A server action that redirects loads the new page in full.
 - In Safari's engine, a page with `<Suspense>` but no `loading.js` can sometimes take about a second longer to appear.
 - On one dashboard page, a chart is drawn about 16 pixels shorter than with React.
@@ -107,7 +105,7 @@ runs the real React.
 
 ## How it's checked
 
-[Playwright](https://playwright.dev) runs 58 checks of Next's features on the same site with React and with Raptor,
+[Playwright](https://playwright.dev) runs 59 checks of Next's features on the same site with React and with Raptor,
 in Chromium and WebKit, and expects the same result. All but the view transition animation match. It also checks that
 `--restore` puts Next back, that `next dev` works, and that a page stays under a size limit. This runs on every change,
 for each Next 16.5 release, and each week on the newest Next and the preview of the next one.
