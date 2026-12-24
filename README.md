@@ -46,7 +46,7 @@ changed the files it replaces, so check your site before you put it live.
 
 ## Results
 
-JavaScript an average page downloads, gzipped, on production builds of four sites:
+JavaScript an average page downloads, gzipped, on production builds of six sites:
 
 | Site | React and Next | Raptor | Less |
 | --- | --- | --- | --- |
@@ -54,9 +54,12 @@ JavaScript an average page downloads, gzipped, on production builds of four site
 | [StratDeck](https://www.stratdeck.uk), my own site, 138 pages | 191 KB | 93 KB | 51% |
 | [shadcn admin dashboard](https://github.com/arhamkhnz/next-shadcn-admin-dashboard), 38 pages | 358 KB | 255 KB | 29% |
 | [Magic UI portfolio](https://github.com/magicuidesign/portfolio), 9 pages | 360 KB | 263 KB | 27% |
+| [NextAdmin](https://github.com/NextAdminHQ/nextjs-admin-dashboard), 19 pages | 472 KB | 371 KB | 21% |
+| [TailAdmin](https://github.com/TailAdmin/free-nextjs-admin-dashboard), 17 pages | 378 KB | 392 KB | 4% more |
 
-Raptor saves about 100 KB a page, so the lighter the site, the bigger the share. The three open-source sites were
-moved to Next 16.5.2 first.
+Raptor takes about 100 KB off a page, so the lighter the site, the bigger the share. TailAdmin's pages are lighter too,
+but Raptor also fetches the pages they link to, one with a large calendar, and Next doesn't. The open-source sites were
+moved to Next 16.5 first.
 
 How soon a tap works, averaged over six StratDeck pages, five runs each, over HTTP/2:
 

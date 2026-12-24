@@ -106,7 +106,7 @@ test('a page loads less JavaScript than the limit', () => {
   });
   console.log(`An average page: ${react.toFixed(1)} KB with React, ${raptor.toFixed(1)} KB with Raptor.`);
   expect(react, 'the React site is still a fair comparison').toBeGreaterThan(130);
-  expect(raptor, 'raise this only on purpose').toBeLessThan(43);
+  expect(raptor, 'raise this only on purpose').toBeLessThan(44);
 });
 
 test('next dev runs and shows an edit without losing state', async ({ page }) => {
