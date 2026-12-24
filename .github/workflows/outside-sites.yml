@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        site: [blog, portfolio, dashboard]
+        site: [blog, portfolio, dashboard, tailadmin, nextadmin]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

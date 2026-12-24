@@ -2,8 +2,8 @@
 'use strict';
 // A small browser router for Next's App Router, in place of Next's own.
 // Next splits every page into segments, prefetches them one by one and guesses
-// at routes it hasn't seen. This asks for a page whole: the file Next already
-// built for it. Layouts shared with the page on screen keep their state.
+// at routes it hasn't seen. This asks for a built page whole, in one file, and for
+// one the server draws only when it's opened. Layouts shared with the page on screen keep their state.
 //
 // bin/raptor.mjs packs it with the parts of Next it uses, as next/dist/client/raptor.js.
 // The imports are from next/dist/esm/client. What other files take from Next's
@@ -19,9 +19,8 @@ import * as Contexts from '../shared/lib/app-router-context.shared-runtime';
 import * as Hooks from '../shared/lib/hooks-client-context.shared-runtime';
 import { ErrorBoundary } from './components/error-boundary';
 import { HTTPAccessFallbackBoundary } from './components/http-access-fallback/error-boundary';
-import { RedirectBoundary } from './components/redirect-boundary';
 import { isRedirectError } from './components/redirect-error';
-import { getURLFromRedirectError } from './components/redirect';
+import { getRedirectTypeFromError, getURLFromRedirectError } from './components/redirect';
 import { AppRouterAnnouncer } from './components/app-router-announcer';
 import { getParamValueFromCacheKey } from './route-params';
 import { onRecoverableError } from './react-client-callbacks/on-recoverable-error';
@@ -37,6 +36,7 @@ export const PENDING_LINK_STATUS = { pending: true };
 const NO_SCROLL = 1;
 const HAS_LOADING = 4; // Next's PrefetchHint for a segment with a loading.js
 const PATIENCE = 100; // ms a page may take before its loading.js is asked for by itself
+const WHOLE = ['full', 'prefetch', 'navigation']; // kinds of prefetch that ask for all of a page
 const never = new Promise(() => {});
 
 // ---- Pages -----------------------------------------------------------------
@@ -184,14 +184,38 @@ function load(url, priority, from) {
 }
 
 function loadAs(at, url, priority, from) {
+  const hit = getFetched(at);
+  if (hit) return hit.answer;
+  const early = getFetched(`${at}#`);
+  if (early?.fixed) return early.answer;
+  const whole = request(url, priority, from);
+  // Still on its way, what was fetched ahead may be the whole page, and here first.
+  return keep(at, early ? Promise.race([whole, early.answer.then((answer) => (answer?.fixed ? answer : whole))]) : whole, 30_000);
+}
+
+/**
+ * What Next gives ahead of a click: all of a page that is built already, and of one the
+ * server has to draw only what shows while it does. Kept apart, under an address with a #.
+ */
+function loadAhead(url, from) {
+  const at = url.pathname + url.search;
+  const as = (key, over) => (getFetched(key) ?? getFetched(`${key}#`))?.answer ?? keep(`${key}#`, request(url, 'low', over, true), 300_000);
+  const plain = as(at);
+  if (from) plain.then((answer) => answer?.root.i && as(`${at} ${from}`, from));
+}
+
+const getFetched = (at) => {
   const hit = fetched.get(at);
-  if (hit && hit.until > Date.now()) return hit.answer;
-  const entry = { answer: request(url, priority, from).catch(() => null), asked: Date.now(), until: Date.now() + 30_000 };
-  remember(fetched, at, entry, 50);
+  return hit?.until > Date.now() ? hit : null;
+};
+
+function keep(at, coming, time) {
+  const entry = { answer: coming.catch(() => null), asked: Date.now(), until: Date.now() + time };
+  remember(fetched, at, entry, 100);
   entry.answer.then((answer) => {
-    if (answer) answer.at = at;
-    if (answer?.fixed) entry.until = Date.now() + 300_000;
-    else if (!answer) fetched.delete(at);
+    if (answer) answer.at ??= at;
+    if (answer?.fixed) Object.assign(entry, { fixed: true, until: Date.now() + 300_000 });
+    else if (!answer && fetched.get(at) === entry) fetched.delete(at);
   });
   return entry.answer;
 }
@@ -253,11 +277,14 @@ function open(url, { write, scroll = false, link = null, fresh = false, from, id
   // A slow page streams its loading.js first, but Safari can hold back the end of what
   // has come so far. So a page that is late has its loading.js fetched as well.
   async function showLoadingScreen() {
-    const { answer: coming, asked } = fetched.get(url.pathname + url.search);
+    const at = url.pathname + url.search;
+    const hit = fetched.get(at);
+    if (!hit) return; // All of it was fetched ahead.
+    const { answer: coming, asked } = hit;
     await new Promise((done) => setTimeout(done, asked + PATIENCE - Date.now()));
     const isLate = () => mine === turn && !full?.isShown;
     if (!isLate() || (full && (await coming)?.fixed)) return;
-    const answer = await request(url, undefined, null, true).catch(() => null);
+    const answer = await (getFetched(`${at}#`)?.answer ?? request(url, undefined, null, true).catch(() => null));
     if (!isLate() || !answer || answer.fixed || answer.root.i) return;
     const tree = merge(before.tree, read(answer.root.t.t, answer.root.q), answer.root.q);
     if (!isShell(tree)) return;
@@ -308,9 +335,11 @@ export const refresh = () => {
   return open(new URL(location.href), { write: 'replace', fresh: true, from: page.under });
 };
 
-const prefetch = (href) => {
+const prefetch = (href, options) => {
   const url = new URL(addBasePath(href), location.href);
-  if (url.origin === location.origin && !navigator.connection?.saveData) load(url, 'low', under());
+  if (url.origin !== location.origin || navigator.connection?.saveData) return;
+  if (WHOLE.includes(options?.kind)) load(url, 'low', under());
+  else loadAhead(url, under());
 };
 
 export const router = {
@@ -406,7 +435,7 @@ function Router({ first, globalError }) {
   React.useEffect(watchHistory, []);
   const provide = (context, value, children) => jsx(context.Provider, { value, children });
   const content = jsxs(RedirectBoundary, {
-    children: [jsx(Fragment, { children: head.r }, page.head.key ??= `h${++ids}`), tree.data.r, jsx(AppRouterAnnouncer, { tree })],
+    page, children: [jsx(Fragment, { children: head.r }, page.head.key ??= `h${++ids}`), tree.data.r, jsx(AppRouterAnnouncer, { tree })],
   });
   return jsxs(Fragment, {
     children: [
@@ -416,6 +445,21 @@ function Router({ first, globalError }) {
           jsx(ErrorBoundary, { errorComponent: globalError[0], errorStyles: globalError[1], children: content })))))),
     ],
   });
+}
+
+/** Draws nothing from a redirect until another page is here: drawn again before that, it would only redirect again. */
+class RedirectBoundary extends React.Component {
+  state = { to: null, page: null };
+  static getDerivedStateFromError(error) {
+    if (!isRedirectError(error)) throw error;
+    return { to: 'handled' in error ? null : { href: getURLFromRedirectError(error), type: getRedirectTypeFromError(error) } };
+  }
+  static getDerivedStateFromProps = ({ page }, state) => (page === state.page ? null : { page, to: null });
+  render() { return this.state.to ? jsx(Redirect, this.state.to) : this.props.children; }
+}
+function Redirect({ href, type }) {
+  React.useEffect(() => startTransition(() => router[type === 'push' ? 'push' : 'replace'](href)), [href, type]);
+  return null;
 }
 
 /** Next's rule: go to the top unless the new part's top is already in view. */
@@ -463,7 +507,7 @@ export function LayoutRouter({ parallelRouterKey: name, error, errorStyles, erro
   const path = parentSegmentPath === null ? [name] : [...parentSegmentPath, parentTree[0], name];
   let content = jsx(HTTPAccessFallbackBoundary, {
     notFound, forbidden, unauthorized,
-    children: jsx(RedirectBoundary, { children: jsx(Segment, { node, params, page, path }) }),
+    children: jsx(RedirectBoundary, { page, children: jsx(Segment, { node, params, page, path }) }),
   });
   // The key: what waits under a loading.js that came by itself never continues. The page replaces it.
   if (loading) content = jsx(Suspense, { fallback: jsxs(Fragment, { children: [loading[1], loading[2], loading[0]] }), children: content }, node.data ? 'page' : 'wait');
@@ -482,12 +526,12 @@ export function LoadingBoundaryProvider({ loading, children }) {
 
 const links = new WeakMap();
 const inView = typeof IntersectionObserver === 'function' && new IntersectionObserver((entries) => {
-  for (const { target, isIntersecting } of entries) if (isIntersecting) prefetch(links.get(target));
+  for (const { target, isIntersecting } of entries) if (isIntersecting) prefetch(...links.get(target));
 }, { rootMargin: '200px' });
 
-export function mountLinkInstance(element, href, _router, _stage, enabled, setOptimisticLinkStatus) {
+export function mountLinkInstance(element, href, _router, stage, enabled, setOptimisticLinkStatus) {
   if (enabled) {
-    links.set(element, href);
+    links.set(element, [href, { kind: stage > 0 ? 'full' : 'auto' }]);
     if (inView) inView.observe(element);
   }
   return { setOptimisticLinkStatus };
@@ -499,7 +543,7 @@ export function unmountPrefetchableInstance(element) {
 }
 export function unmountLinkForCurrentNavigation(link) { if (pendingLink === link) pendingLink = null; }
 export const setLinkForCurrentNavigation = (link) => startTransition(() => markLink(link));
-export const onNavigationIntent = (element) => links.has(element) && prefetch(links.get(element));
+export const onNavigationIntent = (element) => links.has(element) && prefetch(...links.get(element));
 export function onLinkVisibilityChanged() {}
 export function pingVisibleLinks() {}
 

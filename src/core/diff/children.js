@@ -11,7 +11,7 @@ import {
 	VNODE_MARKER,
 	NULL
 } from '../constants';
-import { isArray, isOnly } from '../util';
+import { isArray, isComment, isOnly } from '../util';
 import { getDomSibling } from '../component';
 import { coerce, sameType, ToBody } from '../react-nodes';
 
@@ -439,7 +439,7 @@ function insert(parentVNode, oldDom, parentDom, isMounting) {
 		// them is already in place.
 		let dom = parentVNode._dom;
 		let next = oldDom;
-		while (next && next.nodeType == 8) next = next.nextSibling;
+		while (isComment(next)) next = next.nextSibling;
 
 		if (dom != next && !(isOnly(parentVNode.type) && dom.parentNode)) {
 			// Containers that aren't DOM nodes may not implement moveBefore()
@@ -455,31 +455,11 @@ function insert(parentVNode, oldDom, parentDom, isMounting) {
 
 	while (
 		(oldDom = oldDom && oldDom.nextSibling) &&
-		oldDom.nodeType == 8 &&
+		isComment(oldDom) &&
 		oldDom.data[0] != '$'
 	);
 
 	return oldDom;
-}
-
-/**
- * Flatten and loop through the children of a virtual node
- * @param {ComponentChildren} children The unflattened children of a virtual
- * node
- * @returns {VNode[]}
- */
-export function toChildArray(children, out) {
-	out = out || [];
-	if (children != NULL && typeof children != 'boolean') {
-		if (isArray(children)) {
-			children.some(child => {
-				toChildArray(child, out);
-			});
-		} else {
-			out.push(children);
-		}
-	}
-	return out;
 }
 
 /**
